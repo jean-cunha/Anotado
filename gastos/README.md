@@ -29,6 +29,18 @@ src/main/resources/
 - **Limite:** no máximo duas pessoas por família (o serviço trava a família com `FOR UPDATE` e um gatilho no banco confere de novo). Com uma pessoa só, a divisão fica desligada até a outra entrar.
 - **Login:** 5 senhas erradas para o mesmo e-mail em 15 minutos bloqueiam novas tentativas desse e-mail (429).
 
+## Comprovante (foto da nota)
+
+Sem IA: o **Tesseract** (OCR, idioma `por`) transforma a foto em texto e um algoritmo nosso (`ExtratorComprovante`) procura os dados. A pessoa sempre confere antes de salvar.
+
+- **Fluxo:** "Fotografar ou enviar comprovante" na tela Anotar → o app envia a foto (`POST /api/comprovantes`), mostra o que leu e preenche valor, data, descrição e categoria em azul. "Trocar foto" lê de novo sem apagar o que a pessoa já digitou; "Remover comprovante" volta ao lançamento manual. Só ao salvar (`POST /api/comprovantes/{id}/confirmar`) a despesa nasce com origem `FOTO`. Comprovante não confirmado é apagado depois de 24 h.
+- **Valor:** cada linha ganha um papel (TOTAL, A PAGAR, SUBTOTAL, DESCONTO, PAGAMENTO, TROCO...). O candidato soma pontos por rótulo e por contas que fecham (subtotal − desconto, pago − troco). **Nunca é "o maior valor da nota"**, porque o maior costuma ser o valor pago em dinheiro. Confiança ALTA = rótulo + pelo menos uma conta que bate; MÉDIA = só rótulo; sem nada, o campo fica vazio e o app pede outra foto.
+- **Data:** primeira data válida, nunca no futuro nem mais de 3 anos atrás. **CNPJ** e **chave da NFC-e** (44 dígitos) só valem se o dígito verificador bater.
+- **Categoria:** 1º a memória da família (o mesmo CNPJ ou nome já lançado), 2º palavras-chave (SUPERMERCADO, POSTO, DROGARIA...), senão nenhuma: o app não chuta "Outros".
+- **Duplicidade:** mesma foto (SHA-256), mesma chave de NFC-e ou mesmo valor + data no mesmo estabelecimento geram aviso. Salvar assim mesmo exige confirmação (a API responde 409 até lá), porque compras diferentes podem ter o mesmo valor.
+- **Imagem:** guardada no banco (`bytea`), até 10 MB, só JPG ou PNG conferidos pelos bytes. O celular reduz a foto para 2000 px antes de enviar; PNG pequeno vai como está (recomprimir borra letra miúda).
+- **No seu computador:** instale o Tesseract com o pacote de português (Windows: instalador do UB Mannheim marcando "Portuguese"; Linux: `apt install tesseract-ocr tesseract-ocr-por`). Se o executável não estiver no PATH, aponte com `OCR_COMANDO`. No Railway o `Dockerfile` já instala.
+
 ## Rodar no seu computador
 
 Precisa de Java 21 e Maven 3.9 (ou o IntelliJ, que já traz o Maven).
@@ -52,6 +64,7 @@ mvn test
 ```
 
 - `DivisorParcelasTest`, `RegrasDespesaTest`, `AcertoTest`: regras puras (centavo, percentuais, validações, frase do acerto).
+- `ExtratorComprovanteTest`, `SugestorCategoriaTest`: o algoritmo do comprovante contra textos que o Tesseract leu de notas de teste (em `src/test/resources/ocr/`): nota do enunciado, foto torta, NFC-e, valor na linha de baixo, foto cortada e borrada.
 - `ApiIntegracaoTest`: a API inteira contra o PostgreSQL de `TEST_DB_URL` (padrão `localhost:5432/gastos_test`, usuário e senha `postgres`). Cobre login, isolamento entre famílias, o caso Ana e Bruno, edição, exclusão, mês pela data da compra, centavo e filtros.
 
 Sem PostgreSQL local, crie um segundo projeto no Supabase só para testes e passe `TEST_DB_URL`, `TEST_DB_USER` e `TEST_DB_PASSWORD`.

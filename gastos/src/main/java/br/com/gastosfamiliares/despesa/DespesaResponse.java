@@ -22,6 +22,7 @@ public record DespesaResponse(
         String donoNome,
         String estabelecimento,
         String origem,
+        UUID comprovanteId,
         OffsetDateTime criadoEm,
         List<ParcelaResponse> parcelas) {
 

@@ -28,9 +28,10 @@ public class DespesaRepository {
 
     static final String SQL_INSERIR = """
             INSERT INTO despesa (familia_id, descricao, valor_centavos, data_compra, categoria_id, tipo,
-                                 dividir, modo_divisao, pagador_id, dono_id, estabelecimento, origem, criado_por)
+                                 dividir, modo_divisao, pagador_id, dono_id, estabelecimento, origem,
+                                 comprovante_id, criado_por)
             VALUES (:familia, :descricao, :valor, :data, :categoria, :tipo,
-                    :dividir, :modo, :pagador, :dono, :estabelecimento, 'MANUAL', :autor)
+                    :dividir, :modo, :pagador, :dono, :estabelecimento, :origem, :comprovante, :autor)
             RETURNING id
             """;
 
@@ -59,7 +60,7 @@ public class DespesaRepository {
     static final String SQL_SELECT = """
             SELECT d.id, d.descricao, d.valor_centavos, d.data_compra, d.categoria_id, c.nome AS categoria_nome,
                    d.tipo, d.dividir, d.modo_divisao, d.pagador_id, pg.nome AS pagador_nome,
-                   d.dono_id, dn.nome AS dono_nome, d.estabelecimento, d.origem, d.criado_em,
+                   d.dono_id, dn.nome AS dono_nome, d.estabelecimento, d.origem, d.comprovante_id, d.criado_em,
                    COALESCE((SELECT json_agg(json_build_object(
                                      'pessoaId', pa.pessoa_id, 'nome', pp.nome,
                                      'percentual', pa.percentual, 'valorCentavos', pa.valor_centavos)
@@ -71,6 +72,14 @@ public class DespesaRepository {
               JOIN pessoa pg ON pg.id = d.pagador_id
               LEFT JOIN pessoa dn ON dn.id = d.dono_id
              WHERE d.familia_id = :familia
+            """;
+
+    static final String SQL_COMPROVANTE_DA_DESPESA = """
+            SELECT comprovante_id FROM despesa WHERE id = :id AND familia_id = :familia AND comprovante_id IS NOT NULL
+            """;
+
+    static final String SQL_APAGAR_COMPROVANTE = """
+            DELETE FROM comprovante WHERE id = :id AND familia_id = :familia
             """;
 
     static final String SQL_FILTRO_ID = " AND d.id = :id";
@@ -91,11 +100,27 @@ public class DespesaRepository {
     }
 
     public UUID inserir(UUID familiaId, UUID autorId, DespesaRequest r, Plano p) {
+        return inserir(familiaId, autorId, r, p, null);
+    }
+
+    /** comprovanteId != null: lançamento que veio de foto (origem FOTO). */
+    public UUID inserir(UUID familiaId, UUID autorId, DespesaRequest r, Plano p, UUID comprovanteId) {
         return comCampos(jdbc.sql(SQL_INSERIR), r, p)
                 .param("familia", familiaId)
                 .param("autor", autorId)
+                .param("origem", comprovanteId == null ? "MANUAL" : "FOTO")
+                .param("comprovante", comprovanteId, Types.OTHER)
                 .query(UUID.class)
                 .single();
+    }
+
+    public Optional<UUID> comprovanteDa(UUID despesaId, UUID familiaId) {
+        return jdbc.sql(SQL_COMPROVANTE_DA_DESPESA).param("id", despesaId).param("familia", familiaId)
+                .query(UUID.class).optional();
+    }
+
+    public void apagarComprovante(UUID comprovanteId, UUID familiaId) {
+        jdbc.sql(SQL_APAGAR_COMPROVANTE).param("id", comprovanteId).param("familia", familiaId).update();
     }
 
     public int atualizar(UUID id, UUID familiaId, DespesaRequest r, Plano p) {
@@ -195,6 +220,7 @@ public class DespesaRepository {
                     rs.getString("dono_nome"),
                     rs.getString("estabelecimento"),
                     rs.getString("origem"),
+                    rs.getObject("comprovante_id", UUID.class),
                     rs.getObject("criado_em", OffsetDateTime.class),
                     lerParcelas(rs.getString("parcelas")));
         };

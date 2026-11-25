@@ -62,6 +62,9 @@ const ICONE = {
   sobe: 'M12 19V5M6 11l6-6 6 6',
   desce: 'M12 5v14M6 13l6 6 6-6',
   igual: 'M5 9h14M5 15h14',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
+  certo: 'M5 12.5l4.5 4.5L19 7.5',
+  alerta: 'M12 4l9 16H3zM12 10v4M12 17.5v.01',
 };
 const ICONE_CATEGORIA = {
   1: 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2M9 20.5h.01M17 20.5h.01',
@@ -187,10 +190,12 @@ const sozinho = () => estado.pessoas.length < 2;
 
 // ---------- API ----------
 
-async function api(caminho, { metodo = 'GET', corpo } = {}) {
+async function api(caminho, { metodo = 'GET', corpo, formulario, resposta: formato = 'json' } = {}) {
   const opcoes = { method: metodo, headers: {} };
   if (estado.token) opcoes.headers.Authorization = `Bearer ${estado.token}`;
-  if (corpo !== undefined) {
+  if (formulario) {
+    opcoes.body = formulario; // o navegador põe o Content-Type multipart
+  } else if (corpo !== undefined) {
     opcoes.headers['Content-Type'] = 'application/json';
     opcoes.body = JSON.stringify(corpo);
   }
@@ -205,9 +210,15 @@ async function api(caminho, { metodo = 'GET', corpo } = {}) {
     throw new Error('Sua sessão terminou. Entre de novo.');
   }
   if (resposta.status === 204) return null;
+  if (resposta.ok && formato === 'blob') return resposta.blob();
   let dados = null;
   try { dados = await resposta.json(); } catch { /* corpo vazio */ }
-  if (!resposta.ok) throw new Error(dados?.erro || `Erro ${resposta.status}.`);
+  if (!resposta.ok) {
+    const erro = new Error(dados?.erro || (resposta.status === 413 ? 'Imagem grande demais (máximo 10 MB).' : `Erro ${resposta.status}.`));
+    erro.status = resposta.status;
+    erro.dados = dados;
+    throw erro;
+  }
   return dados;
 }
 
@@ -619,6 +630,55 @@ function telaLista(v) {
   }
 }
 
+// ---------- comprovante ----------
+
+/** Foto da câmera: reduz para no máximo 2000 px em JPEG e aplica a rotação gravada pela câmera. */
+async function prepararImagem(arquivo) {
+  if (!arquivo.type.startsWith('image/')) throw new Error('Escolha uma imagem (foto do comprovante).');
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Não deu para abrir esta imagem. Tente uma foto em JPG ou PNG.');
+  }
+  // PNG (print de tela, nota salva) de tamanho razoável vai como está: recomprimir em JPEG borra letra pequena
+  if (arquivo.type === 'image/png' && arquivo.size <= 4 * 1024 * 1024 && Math.max(bitmap.width, bitmap.height) <= 2400) {
+    if (bitmap.close) bitmap.close();
+    return arquivo;
+  }
+  const escala = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * escala);
+  canvas.height = Math.round(bitmap.height * escala);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  if (bitmap.close) bitmap.close();
+  return new Promise((ok, falha) => canvas.toBlob(
+    (b) => (b ? ok(b) : falha(new Error('Não deu para preparar a imagem.'))), 'image/jpeg', 0.9));
+}
+
+const SUFIXOS = new Set(['LTDA', 'ME', 'EPP', 'SA', 'EIRELI', 'MEI']);
+/** "SUPERMERCADO BOM PRECO LTDA" -> "Supermercado Bom Preco LTDA" */
+function nomeBonito(texto) {
+  return (texto || '').toLowerCase().split(' ')
+    .map((p) => (SUFIXOS.has(p.toUpperCase()) ? p.toUpperCase() : maiuscula(p))).join(' ');
+}
+
+const MOTIVO_DUPLICIDADE = {
+  MESMA_FOTO: 'mesma foto',
+  MESMA_NOTA: 'mesma nota fiscal',
+  MESMA_COMPRA: 'mesmo valor e data',
+};
+
+function listaDuplicidades(lista) {
+  return el('ul', { class: 'duplicidades' }, lista.map((d) => el('li', {},
+    el('a', { href: `#/editar/${encodeURIComponent(d.despesaId)}`, text: d.descricao }),
+    ` — ${reais(d.valorCentavos)} em ${ddmm(d.dataCompra)} (${MOTIVO_DUPLICIDADE[d.motivo] || 'parecido'})`)));
+}
+
+async function urlDaImagem(comprovanteId) {
+  return URL.createObjectURL(await api(`/comprovantes/${encodeURIComponent(comprovanteId)}/imagem`, { resposta: 'blob' }));
+}
+
 // ---------- tela: anotar e editar ----------
 
 function grupoSegmentos(legenda, opcoes, atual, aoMudar) {
@@ -654,13 +714,14 @@ async function telaFormulario(v, id) {
     Object.assign(f, {
       descricao: d.descricao, valor: valorParaCampo(d.valorCentavos), data: d.dataCompra,
       categoriaId: String(d.categoriaId), tipo: d.tipo, pagadorId: d.pagadorId, donoId: d.donoId || eu,
+      comprovanteId: d.comprovanteId,
       dividir: d.tipo === 'CASA' ? d.dividir : !sozinho(), modo: d.modoDivisao || 'IGUAL',
       pontos: primeira ? pontosParaTexto(Math.round(Number(primeira.percentual) * 100)) : '50',
     });
   }
 
   const erro = el('p', { class: 'erro', role: 'alert', tabindex: '-1' });
-  const inValor = el('input', { type: 'text', inputmode: 'decimal', value: f.valor, placeholder: '0,00', required: true, oninput: () => atualizarPrevia() });
+  const inValor = el('input', { type: 'text', inputmode: 'decimal', value: f.valor, placeholder: '0,00', required: true, oninput: () => { inValor.classList.remove('lido'); atualizarPrevia(); } });
   const inDescricao = el('input', { type: 'text', maxlength: '120', value: f.descricao, required: true, autocomplete: 'off', placeholder: 'Ex.: Supermercado do mês' });
   const inData = el('input', { type: 'date', value: f.data, max: hojeSP(), required: true });
   const selCategoria = el('select', { required: true },
@@ -722,13 +783,173 @@ async function telaFormulario(v, id) {
     const outro = pessoas.find((p) => p.id !== f.pagadorId);
     const devido = parcelas.find((p) => p.pessoaId === outro.id).valor;
     const sobrouCentavo = (valor * pontos) % 10000 !== 0;
-    previa.replaceChildren(
+    previa.replaceChildren(...[
       ...parcelas.map((p, i) => el('div', { class: 'linha' },
         el('span', { text: `Parte de ${pessoas[i].nome}` }), el('strong', { text: reais(p.valor) }))),
       el('div', { class: 'linha sub' }, el('span', { text: 'Soma das partes' }), el('span', { text: reais(valor) })),
       sobrouCentavo ? el('p', { class: 'sub', text: 'Sobrou centavo no arredondamento: ficou com quem tinha a maior fração (no meio a meio, com quem pagou).' }) : null,
-      el('p', { style: 'font-weight: 700' }, `${outro.nome} passa a dever `, el('mark', { class: 'marca', text: reais(devido) }), ` a ${pagador.nome}.`));
+      el('p', { style: 'font-weight: 700' }, `${outro.nome} passa a dever `, el('mark', { class: 'marca', text: reais(devido) }), ` a ${pagador.nome}.`),
+    ].filter(Boolean));
   }
+
+  // ----- comprovante (só no lançamento novo; na edição, só para ver a foto) -----
+  let comprovante = null; // { id, leitura, url }
+  const notaCategoria = el('p', { class: 'sub', style: 'margin-top: -6px', hidden: true });
+  const caixaDuplicidade = el('div', { class: 'aviso-duplicidade', role: 'alert', hidden: true });
+  const blocoComprovante = el('section', { class: 'comprovante', 'aria-label': 'Comprovante' });
+
+  function seletorArquivo(texto, classe) {
+    const entrada = el('input', {
+      type: 'file', accept: 'image/*', class: 'sr-only',
+      onchange: () => { if (entrada.files[0]) enviarFoto(entrada.files[0]); entrada.value = ''; },
+    });
+    return el('label', { class: classe }, entrada, svg(ICONE.camera), texto);
+  }
+
+  function desenharComprovante(estadoTela = 'vazio', mensagem = '') {
+    if (id) return;
+    if (estadoTela === 'vazio') {
+      blocoComprovante.replaceChildren(
+        seletorArquivo('Fotografar ou enviar comprovante', 'botao secundario'),
+        el('p', { class: 'sub', text: 'O app lê o valor, a data e o estabelecimento. Você confere antes de salvar.' }),
+        ...(mensagem ? [el('p', { class: 'erro', role: 'alert', text: mensagem })] : []));
+      return;
+    }
+    if (estadoTela === 'lendo') {
+      blocoComprovante.replaceChildren(el('div', { class: 'comprovante-linha' },
+        el('div', { class: 'miniatura carregando-img', 'aria-hidden': 'true' }),
+        el('p', { class: 'sub', 'aria-live': 'polite', text: 'Lendo o comprovante…' })));
+      return;
+    }
+    const l = comprovante.leitura;
+    let situacao;
+    if (l.valorCentavos == null) {
+      situacao = el('div', { class: 'lida ruim' }, svg(ICONE.alerta),
+        el('div', {}, el('strong', { text: 'Não conseguimos identificar o valor.' }),
+          el('span', { text: 'A foto pode estar cortada ou borrada. Troque a foto ou digite o valor.' })));
+    } else if (l.confianca === 'ALTA') {
+      situacao = el('div', { class: 'lida boa' }, svg(ICONE.certo),
+        el('div', {}, el('strong', {}, 'Valor lido: ', el('mark', { class: 'marca', text: reais(l.valorCentavos) })),
+          l.conferencias.map((c) => el('span', { text: `Conferido: ${c}` }))));
+    } else {
+      situacao = el('div', { class: 'lida media' }, svg(ICONE.alerta),
+        el('div', {}, el('strong', { text: `Valor lido: ${reais(l.valorCentavos)}` }),
+          el('span', { text: 'Confira: não deu para bater com outras contas da nota.' })));
+    }
+    blocoComprovante.replaceChildren(...[
+      el('div', { class: 'comprovante-linha' },
+        el('a', { class: 'miniatura', href: comprovante.url, target: '_blank', rel: 'noopener', 'aria-label': 'Abrir a foto do comprovante' },
+          el('img', { src: comprovante.url, alt: '' })),
+        el('div', { class: 'comprovante-info' },
+          situacao,
+          l.dataCompra ? null : el('p', { class: 'sub', text: 'Data não encontrada na nota: confira a data da compra.' }),
+          el('div', { class: 'comprovante-acoes' },
+            seletorArquivo('Trocar foto', 'link-botao'),
+            el('button', { class: 'link-botao', type: 'button', onclick: removerComprovante }, 'Remover comprovante')))),
+      l.duplicidades.length ? el('div', { class: 'aviso-duplicidade' },
+        el('strong', { text: 'Parece com um lançamento que já existe:' }), listaDuplicidades(l.duplicidades),
+        el('span', { class: 'sub', text: 'Se for outra compra, pode salvar normalmente.' })) : null,
+      l.textoLido ? el('details', {}, el('summary', { text: 'Ver o texto que o app leu' }), el('pre', { text: l.textoLido })) : null,
+    ].filter(Boolean));
+  }
+
+  async function enviarFoto(arquivo) {
+    const anterior = comprovante;
+    desenharComprovante('lendo');
+    try {
+      const blob = await prepararImagem(arquivo);
+      const dados = new FormData();
+      dados.append('imagem', blob, blob.type === 'image/png' ? 'comprovante.png' : 'comprovante.jpg');
+      const leitura = anterior
+        ? await api(`/comprovantes/${encodeURIComponent(anterior.id)}/imagem`, { metodo: 'PUT', formulario: dados })
+        : await api('/comprovantes', { metodo: 'POST', formulario: dados });
+      if (anterior) URL.revokeObjectURL(anterior.url);
+      comprovante = { id: leitura.comprovanteId, leitura, url: URL.createObjectURL(blob) };
+      aplicarLeitura(leitura);
+      desenharComprovante('lido');
+    } catch (e) {
+      comprovante = anterior;
+      if (anterior) {
+        desenharComprovante('lido');
+        mostrarErro(e.message);
+      } else {
+        desenharComprovante('vazio', e.message);
+      }
+    }
+  }
+
+  // O que a leitura anterior escreveu em cada campo. Ao trocar a foto, só é substituído o que a pessoa não mexeu.
+  let preenchidoPelaFoto = {};
+  const intacto = (campo, atual) => campo in preenchidoPelaFoto && preenchidoPelaFoto[campo] === atual;
+
+  function aplicarLeitura(l) {
+    caixaDuplicidade.hidden = true;
+    if (l.valorCentavos != null) {
+      inValor.value = valorParaCampo(l.valorCentavos);
+      inValor.classList.add('lido');
+    } else {
+      inValor.value = '';
+      inValor.classList.remove('lido');
+    }
+    if (l.dataCompra) {
+      inData.value = l.dataCompra;
+      inData.classList.add('lido');
+    } else if (intacto('data', inData.value)) {
+      inData.value = f.data;
+      inData.classList.remove('lido');
+    }
+    const nome = l.estabelecimento ? nomeBonito(l.estabelecimento) : '';
+    if (!inDescricao.value.trim() || intacto('descricao', inDescricao.value)) inDescricao.value = nome;
+    if (l.categoriaSugeridaId) {
+      selCategoria.value = String(l.categoriaSugeridaId);
+      selCategoria.classList.add('lido');
+      notaCategoria.textContent = l.motivoSugestao;
+    } else {
+      if (intacto('categoria', selCategoria.value)) selCategoria.value = '';
+      selCategoria.classList.remove('lido');
+      notaCategoria.textContent = 'Estabelecimento sem categoria conhecida: escolha uma. Da próxima vez o app lembra.';
+    }
+    notaCategoria.hidden = false;
+    preenchidoPelaFoto = {
+      ...(l.dataCompra ? { data: inData.value } : {}),
+      ...(nome && inDescricao.value === nome ? { descricao: nome } : {}),
+      ...(l.categoriaSugeridaId ? { categoria: selCategoria.value } : {}),
+    };
+    atualizarPrevia();
+  }
+
+  async function removerComprovante() {
+    const atual = comprovante;
+    comprovante = null;
+    preenchidoPelaFoto = {};
+    [inValor, inData, selCategoria].forEach((c) => c.classList.remove('lido'));
+    notaCategoria.hidden = true;
+    caixaDuplicidade.hidden = true;
+    desenharComprovante('vazio');
+    if (atual) {
+      URL.revokeObjectURL(atual.url);
+      api(`/comprovantes/${encodeURIComponent(atual.id)}`, { metodo: 'DELETE' }).catch(() => {});
+    }
+  }
+
+  if (id && f.comprovanteId) {
+    blocoComprovante.replaceChildren(el('button', {
+      class: 'botao secundario', type: 'button',
+      onclick: async (ev) => {
+        const b = ev.currentTarget;
+        b.disabled = true;
+        try {
+          const url = await urlDaImagem(f.comprovanteId);
+          blocoComprovante.replaceChildren(el('a', { class: 'foto-grande', href: url, target: '_blank', rel: 'noopener' },
+            el('img', { src: url, alt: 'Foto do comprovante deste lançamento' })));
+        } catch (e) {
+          b.disabled = false;
+          mostrarErro(e.message);
+        }
+      },
+    }, svg(ICONE.camera), 'Ver foto do comprovante'));
+  }
+  desenharComprovante();
 
   const botaoSalvar = el('button', { class: 'botao', type: 'submit' }, id ? 'Salvar alterações' : 'Anotar gasto');
   let confirmando = false;
@@ -794,27 +1015,19 @@ async function telaFormulario(v, id) {
         modoDivisao: divide ? f.modo : null,
         percentuais: percentual ? { [pessoas[0].id]: pontos / 100, [pessoas[1].id]: (10000 - pontos) / 100 } : null,
       };
-      botaoSalvar.disabled = true;
-      try {
-        const salvo = id
-          ? await api(`/despesas/${encodeURIComponent(id)}`, { metodo: 'PUT', corpo })
-          : await api('/despesas', { metodo: 'POST', corpo });
-        const mes = salvo.dataCompra.slice(0, 7);
-        definirMes(mes);
-        aviso(id ? 'Alterações salvas.' : `Gasto anotado em ${soMes(mes)}.`);
-        location.hash = '#/';
-      } catch (e) {
-        mostrarErro(e.message);
-        botaoSalvar.disabled = false;
-      }
+      if (comprovante) corpo.estabelecimento = comprovante.leitura.estabelecimento;
+      await salvar(corpo, false);
     },
   },
   erro,
+  blocoComprovante,
+  caixaDuplicidade,
   el('label', { class: 'campo campo-valor' }, 'Valor (R$)', inValor),
   el('label', { class: 'campo' }, 'Descrição', inDescricao),
   el('div', { class: 'grade-2' },
     el('label', { class: 'campo' }, 'Data da compra', inData),
     el('label', { class: 'campo' }, 'Categoria', selCategoria)),
+  notaCategoria,
   el('p', { class: 'sub', style: 'margin-top: -6px', text: 'A data da compra define o mês do lançamento.' }),
   grupoSegmentos('Tipo de despesa', [['CASA', 'Da casa'], ['PESSOAL', 'Pessoal']], f.tipo,
     (x) => { f.tipo = x; atualizarVisibilidade(); }),
@@ -824,6 +1037,43 @@ async function telaFormulario(v, id) {
   notaSozinho,
   botaoSalvar,
   botaoExcluir);
+
+  async function salvar(corpo, confirmarDuplicidade) {
+    botaoSalvar.disabled = true;
+    try {
+      let salvo;
+      if (id) {
+        salvo = await api(`/despesas/${encodeURIComponent(id)}`, { metodo: 'PUT', corpo });
+      } else if (comprovante) {
+        salvo = await api(`/comprovantes/${encodeURIComponent(comprovante.id)}/confirmar`,
+          { metodo: 'POST', corpo: { despesa: corpo, confirmarDuplicidade } });
+      } else {
+        salvo = await api('/despesas', { metodo: 'POST', corpo });
+      }
+      const mes = salvo.dataCompra.slice(0, 7);
+      definirMes(mes);
+      aviso(id ? 'Alterações salvas.' : `Gasto anotado em ${soMes(mes)}.`);
+      location.hash = '#/';
+    } catch (e) {
+      botaoSalvar.disabled = false;
+      if (e.status === 409 && e.dados?.duplicidades) {
+        // O sistema só avisa; quem decide é a pessoa (compras diferentes podem ter o mesmo valor)
+        caixaDuplicidade.replaceChildren(
+          el('strong', { text: 'Este comprovante parece já ter sido lançado:' }),
+          listaDuplicidades(e.dados.duplicidades),
+          el('div', { class: 'grade-2' },
+            el('button', {
+              class: 'botao secundario', type: 'button',
+              onclick: async () => { await removerComprovante(); location.hash = '#/'; aviso('Lançamento cancelado.'); },
+            }, 'Cancelar este lançamento'),
+            el('button', { class: 'botao', type: 'button', onclick: () => salvar(corpo, true) }, 'Salvar mesmo assim')));
+        caixaDuplicidade.hidden = false;
+        caixaDuplicidade.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      mostrarErro(e.message);
+    }
+  }
 
   if (montar(v, casca({ ativo: '/novo', titulo, voltar: '#/' }, form))) {
     atualizarVisibilidade();

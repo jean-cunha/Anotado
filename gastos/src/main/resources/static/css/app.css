@@ -232,6 +232,36 @@ legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 6px; }
 .erro:empty { display: none; }
 .nota { font-size: 13px; color: var(--tinta-2); background: var(--papel); border-radius: var(--raio); padding: 10px 12px; }
 
+/* ---------- Comprovante ---------- */
+.comprovante { display: flex; flex-direction: column; gap: 10px; }
+.comprovante:empty { display: none; }
+.comprovante label.botao { cursor: pointer; }
+.comprovante-linha { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 14px; align-items: start; }
+.miniatura { width: 88px; height: 116px; border-radius: var(--raio); overflow: hidden; border: 1px solid var(--linha); background: var(--papel); display: block; }
+.miniatura img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.carregando-img { animation: pulsar 1.2s ease-in-out infinite; }
+@keyframes pulsar { 50% { opacity: .45; } }
+.comprovante-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.comprovante-acoes { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+.comprovante .comprovante-acoes .link-botao { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; cursor: pointer;
+  width: auto; min-height: 0; margin: 0; padding: 4px 0; font-size: 14px; }
+.comprovante-acoes svg { width: 16px; height: 16px; }
+.lida { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; border-radius: var(--raio); padding: 10px 12px; font-size: 14px; }
+.lida svg { width: 20px; height: 20px; margin-top: 1px; }
+.lida div { display: flex; flex-direction: column; gap: 2px; }
+.lida span { font-size: 13px; }
+.lida.boa { background: var(--caneta-clara); color: var(--caneta-escura); }
+.lida.media { background: #FFF6D6; color: #6B4E00; }
+.lida.ruim { background: var(--alerta-clara); color: var(--alerta); }
+.aviso-duplicidade { background: #FFF6D6; color: #5C4300; border-radius: var(--raio); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.duplicidades { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.duplicidades a { color: inherit; font-weight: 700; }
+.campo input.lido, .campo select.lido { border-color: var(--caneta); background: var(--caneta-clara); }
+details summary { cursor: pointer; font-size: 13px; color: var(--caneta); font-weight: 600; }
+details pre { white-space: pre-wrap; font-size: 12px; background: var(--papel); border-radius: var(--raio-p); padding: 10px; max-height: 240px; overflow: auto; }
+.foto-grande img { width: 100%; max-height: 520px; object-fit: contain; border-radius: var(--raio); border: 1px solid var(--linha); background: var(--papel); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
 /* ---------- Botões ---------- */
 .botao {
   min-height: 48px; border-radius: 14px; border: 1px solid var(--caneta); background: var(--caneta); color: #FFFFFF;

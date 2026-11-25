@@ -38,8 +38,14 @@ public class DespesaService {
 
     @Transactional
     public DespesaResponse criar(Usuario u, DespesaRequest r) {
+        return criarComComprovante(u, r, null);
+    }
+
+    /** Usado pela confirmação do comprovante; comprovanteId nulo = lançamento digitado. */
+    @Transactional
+    public DespesaResponse criarComComprovante(Usuario u, DespesaRequest r, UUID comprovanteId) {
         Plano plano = planejar(u, r);
-        UUID id = despesas.inserir(u.familiaId(), u.pessoaId(), r, plano);
+        UUID id = despesas.inserir(u.familiaId(), u.pessoaId(), r, plano, comprovanteId);
         despesas.substituirParcelas(id, plano.parcelas());
         return buscar(u, id);
     }
@@ -61,9 +67,12 @@ public class DespesaService {
 
     @Transactional
     public void excluir(Usuario u, UUID id) {
+        var comprovante = despesas.comprovanteDa(id, u.familiaId());
         if (despesas.excluir(id, u.familiaId()) == 0) {
             throw naoEncontrada();
         }
+        // A foto não fica órfã no banco (nem dispara aviso de duplicidade depois)
+        comprovante.ifPresent(c -> despesas.apagarComprovante(c, u.familiaId()));
     }
 
     private Plano planejar(Usuario u, DespesaRequest r) {

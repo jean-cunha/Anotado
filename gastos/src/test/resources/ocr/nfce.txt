@@ -1,0 +1,14 @@
+DROGARIA SAO JOSE LTDA
+
+CNPJ: 11.444.777/0001-61
+
+AV. AMAZONAS 2000 BETIM MG
+DIPIRONA 500MG 10CP 1 UN 12,90
+PROTETOR SOLAR FPS50 1 UN 49,90
+Qtde. total de itens 2
+Valor total R$ 62,80
+Desconto R$ 2,80
+Valor a pagar R$ 60,00
+Forma de pagamento Valor pago R$
+Cartao de Debito 60,00
+Emissao 02/04/2026 09:15:33

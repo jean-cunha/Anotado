@@ -17,6 +17,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import br.com.gastosfamiliares.comprovante.ComprovanteRepository;
+import br.com.gastosfamiliares.comprovante.ComprovanteService.DuplicidadeException;
+import java.util.List;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -72,6 +76,19 @@ public class ApiExceptionHandler {
     ResponseEntity<ApiErro> integridade(DataIntegrityViolationException e) {
         log.warn("Gravação recusada pelo banco: {}", e.getMostSpecificCause().getMessage());
         return ResponseEntity.badRequest().body(ApiErro.de("Os dados não passaram nas regras do banco."));
+    }
+
+    public record ErroDuplicidade(String erro, List<ComprovanteRepository.Duplicidade> duplicidades) {
+    }
+
+    @ExceptionHandler(DuplicidadeException.class)
+    ResponseEntity<ErroDuplicidade> duplicidade(DuplicidadeException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ErroDuplicidade(e.getMessage(), e.duplicidades()));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiErro> arquivoGrande(MaxUploadSizeExceededException e) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(ApiErro.de("Imagem grande demais (máximo 10 MB)."));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

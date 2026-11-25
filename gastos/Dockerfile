@@ -8,6 +8,10 @@ RUN mvn -q -B package -DskipTests
 
 # Execução
 FROM eclipse-temurin:21-jre
+# OCR dos comprovantes: Tesseract com o idioma português
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-por \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/target/gastos-familiares.jar app.jar
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
