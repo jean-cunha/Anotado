@@ -200,10 +200,3 @@ ALTER TABLE comprovante               ENABLE ROW LEVEL SECURITY;
 ALTER TABLE despesa                   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE parcela                   ENABLE ROW LEVEL SECURITY;
 
--- A tabela de controle do Flyway também fica no schema public: fechar do mesmo jeito.
-DO $$
-BEGIN
-    IF to_regclass('public.flyway_schema_history') IS NOT NULL THEN
-        EXECUTE 'ALTER TABLE public.flyway_schema_history ENABLE ROW LEVEL SECURITY';
-    END IF;
-END $$;
