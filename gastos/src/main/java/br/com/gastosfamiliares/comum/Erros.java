@@ -20,6 +20,13 @@ public final class Erros {
         }
     }
 
+    /** Muitas senhas erradas seguidas: 429. */
+    public static class MuitasTentativasException extends RuntimeException {
+        public MuitasTentativasException() {
+            super("Muitas tentativas com este e-mail. Espere 15 minutos e tente de novo.");
+        }
+    }
+
     /** E-mail ou senha errados: 401. */
     public static class CredenciaisInvalidasException extends RuntimeException {
         public CredenciaisInvalidasException() {

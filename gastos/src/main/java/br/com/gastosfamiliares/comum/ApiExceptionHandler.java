@@ -1,6 +1,7 @@
 package br.com.gastosfamiliares.comum;
 
 import br.com.gastosfamiliares.comum.Erros.CredenciaisInvalidasException;
+import br.com.gastosfamiliares.comum.Erros.MuitasTentativasException;
 import br.com.gastosfamiliares.comum.Erros.NaoEncontradoException;
 import br.com.gastosfamiliares.comum.Erros.RegraException;
 import org.slf4j.Logger;
@@ -45,6 +46,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(CredenciaisInvalidasException.class)
     ResponseEntity<ApiErro> credenciais(CredenciaisInvalidasException e) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiErro.de(e.getMessage()));
+    }
+
+    @ExceptionHandler(MuitasTentativasException.class)
+    ResponseEntity<ApiErro> muitas(MuitasTentativasException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(ApiErro.de(e.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

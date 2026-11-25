@@ -1,4 +1,4 @@
-# Controle de Gastos Familiares
+# Anotado: controle de gastos familiares
 
 Projeto Integrador (Senac): web responsiva para um casal registrar gastos, dividir as despesas da casa e ver o acerto do mês. Esta versão cobre as **etapas 2 e 3** do roteiro: login, cadastro manual, filtros, totais, divisão com centavo e acerto. O cadastro por foto (OCR) é a etapa 4.
 
@@ -8,7 +8,8 @@ Projeto Integrador (Senac): web responsiva para um casal registrar gastos, divid
 
 ```
 src/main/java/br/com/gastosfamiliares/
-  auth/        POST /api/auth/login, GET /api/auth/eu
+  auth/        POST /api/auth/login, POST /api/auth/cadastro, GET /api/auth/eu (+ limite de tentativas)
+  familia/     GET /api/familia, POST /api/familia/novo-codigo, GET /api/convites/{codigo}
   seguranca/   JWT (geração, filtro, configuração)
   pessoa/      GET /api/pessoas
   categoria/   GET /api/categorias
@@ -17,8 +18,16 @@ src/main/java/br/com/gastosfamiliares/
   config/      contas de teste (APP_SEED=true)
 src/main/resources/
   db/migration/V1__schema.sql   tabelas, gatilho que confere as parcelas, RLS do Supabase
+  db/migration/V2__familias_e_convite.sql   código de convite e limite de duas pessoas por família
   static/                       a web (index.html, css/app.css, js/app.js)
 ```
+
+## Contas e famílias
+
+- **Criar conta:** a pessoa cria a conta e, no mesmo passo, cria uma família nova (dando um nome) ou entra numa família existente com o código de convite.
+- **Convite:** cada família tem um código de 6 caracteres sem letras ambíguas (sem 0/O, 1/I). A tela Família mostra o código e copia o link `/#/cadastro?convite=CODIGO`, que já abre o cadastro com o código preenchido. "Gerar outro código" invalida o anterior.
+- **Limite:** no máximo duas pessoas por família (o serviço trava a família com `FOR UPDATE` e um gatilho no banco confere de novo). Com uma pessoa só, a divisão fica desligada até a outra entrar.
+- **Login:** 5 senhas erradas para o mesmo e-mail em 15 minutos bloqueiam novas tentativas desse e-mail (429).
 
 ## Rodar no seu computador
 

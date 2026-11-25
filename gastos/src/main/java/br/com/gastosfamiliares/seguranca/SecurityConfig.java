@@ -24,7 +24,8 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/cadastro").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/convites/*", "/api/saude").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll()) // páginas e arquivos da web
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> {

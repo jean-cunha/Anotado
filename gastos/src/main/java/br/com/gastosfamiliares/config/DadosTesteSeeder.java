@@ -1,5 +1,6 @@
 package br.com.gastosfamiliares.config;
 
+import br.com.gastosfamiliares.familia.FamiliaRepository;
 import br.com.gastosfamiliares.pessoa.PessoaRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,12 +25,14 @@ public class DadosTesteSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DadosTesteSeeder.class);
 
     private final PessoaRepository pessoas;
+    private final FamiliaRepository familias;
     private final PasswordEncoder encoder;
     private final String senha;
 
-    public DadosTesteSeeder(PessoaRepository pessoas, PasswordEncoder encoder,
+    public DadosTesteSeeder(PessoaRepository pessoas, FamiliaRepository familias, PasswordEncoder encoder,
                             @Value("${app.seed-senha}") String senha) {
         this.pessoas = pessoas;
+        this.familias = familias;
         this.encoder = encoder;
         this.senha = senha;
     }
@@ -45,10 +48,10 @@ public class DadosTesteSeeder implements ApplicationRunner {
             return;
         }
         String hash = encoder.encode(senha);
-        UUID teste = pessoas.criarFamilia("Família Teste");
+        UUID teste = familias.criar("Família Teste", familias.novoCodigoLivre());
         pessoas.criarPessoa(teste, "Ana", "ana@teste.com", hash);
         pessoas.criarPessoa(teste, "Bruno", "bruno@teste.com", hash);
-        UUID outra = pessoas.criarFamilia("Família Outra");
+        UUID outra = familias.criar("Família Outra", familias.novoCodigoLivre());
         pessoas.criarPessoa(outra, "Carla", "carla@teste.com", hash);
         log.info("Contas de teste criadas: ana@teste.com, bruno@teste.com, carla@teste.com");
     }

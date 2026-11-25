@@ -1,5 +1,5 @@
-// Controle de Gastos Familiares — web responsiva, sem framework.
-// Toda regra de negócio está na API; aqui só existe a prévia das parcelas (o backend recalcula ao salvar).
+// Anotado — web responsiva, sem framework.
+// A regra de negócio está na API; aqui só existe a prévia das parcelas (o backend recalcula ao salvar).
 
 const ZONA = 'America/Sao_Paulo';
 const CHAVE_TOKEN = 'gastos.token';
@@ -8,6 +8,7 @@ const CHAVE_MES = 'gastos.mes';
 const estado = {
   token: guardado(CHAVE_TOKEN),
   usuario: null,
+  familia: null,
   pessoas: [],
   categorias: [],
   mes: null,
@@ -15,7 +16,7 @@ const estado = {
   filtroTipo: '',
 };
 const app = document.getElementById('app');
-let versao = 0; // evita que uma tela antiga, ainda carregando, sobrescreva a atual
+let versao = 0; // impede que uma tela antiga, ainda carregando, sobrescreva a atual
 
 // ---------- utilidades ----------
 
@@ -49,20 +50,46 @@ function el(tag, attrs = {}, ...filhos) {
   return no;
 }
 
+const ICONE = {
+  esq: 'M15 6l-6 6 6 6',
+  dir: 'M9 6l6 6-6 6',
+  lista: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  resumo: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+  familia: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .8 3.2 2.6 3.5 5.2',
+  caneta: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
+  copiar: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  compartilhar: 'M12 15V3M7.5 7.5L12 3l4.5 4.5M5 12v8h14v-8',
+  sobe: 'M12 19V5M6 11l6-6 6 6',
+  desce: 'M12 5v14M6 13l6 6 6-6',
+  igual: 'M5 9h14M5 15h14',
+};
+const ICONE_CATEGORIA = {
+  1: 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2M9 20.5h.01M17 20.5h.01',
+  2: 'M3 11l9-7 9 7M5.5 9.5V20h13V9.5M10 20v-6h4v6',
+  3: 'M6 17V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v11M6 17h12M6 11h12M8 20v-3M16 20v-3',
+  4: 'M20.8 8.6a5 5 0 0 0-8.8-3 5 5 0 0 0-8.8 3c0 5.4 8.8 11 8.8 11s8.8-5.6 8.8-11zM7 12h3l1.5-2.5L13 14l1.5-2H17',
+  5: 'M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4zM14 7v10',
+  6: 'M3 12V4h8l9 9-8 8zM7.5 7.5h.01',
+};
+
 function svg(caminho) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('fill', 'none');
   s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '2');
+  s.setAttribute('stroke-linecap', 'round');
+  s.setAttribute('stroke-linejoin', 'round');
   s.setAttribute('aria-hidden', 'true');
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', caminho);
   s.append(p);
   return s;
 }
-const SETA_ESQ = 'M15 6l-6 6 6 6';
-const SETA_DIR = 'M9 6l6 6-6 6';
+
+function iconeCategoria(id, classe = 'cat') {
+  return el('span', { class: classe, 'aria-hidden': 'true' }, svg(ICONE_CATEGORIA[id] || ICONE_CATEGORIA[6]));
+}
 
 /** 123456 -> "R$ 1.234,56" (sem passar por número quebrado). */
 function reais(centavos) {
@@ -106,7 +133,7 @@ function dividir(valor, cotas, pagadorId) {
   const resto = cotas.map(([, pts]) => (valor * pts) % 10000);
   const ordem = cotas.map((_, i) => i).sort((a, b) =>
     resto[b] - resto[a] || (cotas[a][0] === pagadorId ? -1 : 0) - (cotas[b][0] === pagadorId ? -1 : 0) || a - b);
-  let falta = valor - base.reduce((s, v) => s + v, 0);
+  const falta = valor - base.reduce((s, v) => s + v, 0);
   for (let k = 0; k < falta; k++) base[ordem[k]] += 1;
   return cotas.map(([id], i) => ({ pessoaId: id, valor: base[i] }));
 }
@@ -115,30 +142,32 @@ const fmtDiaSP = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA, year: 'numer
 const hojeSP = () => fmtDiaSP.format(new Date());
 const diaSP = (iso) => fmtDiaSP.format(new Date(iso));
 
-function nomeMes(mes) {
+function dataUTC(mes, dia = 1) {
   const [a, m] = mes.split('-').map(Number);
-  const t = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-    .format(new Date(Date.UTC(a, m - 1, 1)));
-  return t.charAt(0).toUpperCase() + t.slice(1);
+  return new Date(Date.UTC(a, m - 1, dia));
 }
+const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const nomeMes = (mes) => maiuscula(new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(dataUTC(mes)));
+const soMes = (mes) => new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(dataUTC(mes));
+const mesCurto = (mes) => new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' }).format(dataUTC(mes)).replace('.', '');
 
 function diaPorExtenso(data) {
-  const [a, m, d] = data.split('-').map(Number);
   return new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' })
-    .format(new Date(Date.UTC(a, m - 1, d)));
+    .format(dataUTC(data.slice(0, 7), Number(data.slice(8, 10))));
 }
-
 const ddmm = (data) => `${data.slice(8, 10)}/${data.slice(5, 7)}`;
 
 function somarMes(mes, delta) {
-  const [a, m] = mes.split('-').map(Number);
-  const d = new Date(Date.UTC(a, m - 1 + delta, 1));
+  const d = dataUTC(mes);
+  d.setUTCMonth(d.getUTCMonth() + delta);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 function listaEmTexto(nomes) {
   return nomes.length <= 1 ? nomes.join('') : `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1)}`;
 }
+
+const inicial = (nome) => (nome || '?').trim().charAt(0).toUpperCase();
 
 let temporizadorAviso;
 function aviso(texto) {
@@ -153,6 +182,8 @@ function definirMes(mes) {
   estado.mes = mes;
   try { sessionStorage.setItem(CHAVE_MES, mes); } catch { /* ignora */ }
 }
+
+const sozinho = () => estado.pessoas.length < 2;
 
 // ---------- API ----------
 
@@ -169,7 +200,7 @@ async function api(caminho, { metodo = 'GET', corpo } = {}) {
   } catch {
     throw new Error('Sem conexão com o servidor. Verifique a internet.');
   }
-  if (resposta.status === 401 && caminho !== '/auth/login') {
+  if (resposta.status === 401 && !caminho.startsWith('/auth/')) {
     sair();
     throw new Error('Sua sessão terminou. Entre de novo.');
   }
@@ -181,17 +212,24 @@ async function api(caminho, { metodo = 'GET', corpo } = {}) {
 }
 
 async function carregarBase() {
-  const [usuario, pessoas, categorias] = await Promise.all([
-    api('/auth/eu'), api('/pessoas'), api('/categorias'),
-  ]);
+  const [usuario, familia, categorias] = await Promise.all([api('/auth/eu'), api('/familia'), api('/categorias')]);
   estado.usuario = usuario;
-  estado.pessoas = pessoas;
+  estado.familia = familia;
+  estado.pessoas = familia.membros;
   estado.categorias = categorias;
+}
+
+function entrarCom(resposta, destino = '#/') {
+  estado.token = resposta.token;
+  estado.usuario = null;
+  guardado(CHAVE_TOKEN, resposta.token);
+  location.hash = destino;
 }
 
 function sair() {
   estado.token = null;
   estado.usuario = null;
+  estado.familia = null;
   guardado(CHAVE_TOKEN, null);
   if (location.hash !== '#/login') location.hash = '#/login';
 }
@@ -201,65 +239,94 @@ function sair() {
 function montar(v, ...nos) {
   if (v !== versao) return false;
   app.replaceChildren(...nos);
+  window.scrollTo(0, 0);
   return true;
+}
+
+function rotaAtual() {
+  const h = location.hash.replace(/^#/, '') || '/';
+  const [caminho, consulta = ''] = h.split('?');
+  return { caminho, params: new URLSearchParams(consulta) };
 }
 
 async function rotear() {
   const v = ++versao;
-  const rota = location.hash.replace(/^#/, '') || '/';
+  const { caminho, params } = rotaAtual();
   if (!estado.token) {
-    if (rota !== '/login') { location.hash = '#/login'; return; }
-    telaLogin(v);
-    return;
+    if (caminho === '/cadastro') return telaCadastro(v, params);
+    if (caminho !== '/login') { location.hash = '#/login'; return; }
+    return telaLogin(v);
   }
-  if (rota === '/login') { location.hash = '#/'; return; }
+  if (caminho === '/login' || caminho === '/cadastro') { location.hash = '#/'; return; }
   if (!estado.usuario) {
-    montar(v, el('p', { class: 'carregando', text: 'Carregando…' }));
+    montar(v, el('p', { class: 'carregando', text: 'Abrindo o caderno…' }));
     try {
       await carregarBase();
     } catch (e) {
-      if (estado.token) montar(v, telaErro(e.message));
+      if (estado.token) montar(v, el('main', { class: 'conteudo' }, telaErro(e.message)));
       return;
     }
   }
-  if (rota === '/') return telaLista(v);
-  if (rota === '/novo') return telaFormulario(v, null);
-  if (rota.startsWith('/editar/')) return telaFormulario(v, decodeURIComponent(rota.slice(8)));
-  if (rota === '/resumo') return telaResumo(v);
+  if (caminho === '/') return telaLista(v);
+  if (caminho === '/novo') return telaFormulario(v, null);
+  if (caminho.startsWith('/editar/')) return telaFormulario(v, decodeURIComponent(caminho.slice(8)));
+  if (caminho === '/resumo') return telaResumo(v);
+  if (caminho === '/familia') return telaFamilia(v);
   location.hash = '#/';
 }
 
 function telaErro(mensagem) {
-  return el('div', { class: 'conteudo' },
+  return el('div', { class: 'folha' },
     el('p', { class: 'erro', role: 'alert', text: mensagem }),
-    el('a', { class: 'botao secundario', href: '#/' }, 'Voltar ao início'));
+    el('a', { class: 'botao secundario', href: '#/' }, 'Voltar para os lançamentos'));
 }
 
-function topoComMes(titulo) {
-  const anterior = el('button', {
-    class: 'icone', type: 'button', 'aria-label': 'Mês anterior',
-    onclick: () => { definirMes(somarMes(estado.mes, -1)); rotear(); },
-  }, svg(SETA_ESQ));
-  const proximo = el('button', {
-    class: 'icone', type: 'button', 'aria-label': 'Próximo mês',
-    onclick: () => { definirMes(somarMes(estado.mes, 1)); rotear(); },
-  }, svg(SETA_DIR));
-  return el('header', { class: 'topo' },
-    el('div', { class: 'topo-interno' }, anterior, el('h1', { text: titulo }), proximo),
-    el('p', { class: 'sub' },
-      `${nomeMes(estado.mes)} · ${estado.usuario.nome} · `,
-      el('button', { class: 'link-sair', type: 'button', onclick: sair }, 'Sair')));
+function seletorMes() {
+  const mudar = (delta) => () => { definirMes(somarMes(estado.mes, delta)); rotear(); };
+  return el('div', { class: 'mes' },
+    el('button', { class: 'icone', type: 'button', 'aria-label': 'Mês anterior', onclick: mudar(-1) }, svg(ICONE.esq)),
+    el('span', { 'aria-live': 'polite', text: nomeMes(estado.mes) }),
+    el('button', { class: 'icone', type: 'button', 'aria-label': 'Próximo mês', onclick: mudar(1) }, svg(ICONE.dir)));
 }
 
-function topoComVoltar(titulo, destino = '#/') {
-  return el('header', { class: 'topo' },
-    el('div', { class: 'topo-interno' },
-      el('a', { class: 'icone', href: destino, 'aria-label': 'Voltar' }, svg(SETA_ESQ)),
-      el('h1', { text: titulo }),
-      el('span', { class: 'icone', 'aria-hidden': 'true' })));
+/** Estrutura comum: menu lateral (computador), topo, conteúdo, abas e botão Anotar (celular). */
+function casca({ ativo, titulo, comMes = false, voltar = null }, ...conteudo) {
+  const itens = [['/', 'Lançamentos', ICONE.lista], ['/resumo', 'Resumo', ICONE.resumo], ['/familia', 'Família', ICONE.familia]];
+  const link = (classe) => ([rota, texto, icone]) => el('a', {
+    class: classe, href: `#${rota}`, 'aria-current': ativo === rota ? 'page' : null,
+  }, svg(icone), el('span', { text: texto }));
+
+  const inicioTopo = voltar
+    ? el('a', { class: 'icone so-celular', href: voltar, 'aria-label': 'Voltar' }, svg(ICONE.esq))
+    : el('a', { class: 'marca-nome', href: '#/', 'aria-label': 'Anotado, início' }, 'anotado');
+
+  return el('div', { class: 'casca' },
+    el('aside', { class: 'lateral' },
+      el('a', { class: 'marca-nome', href: '#/', 'aria-label': 'Anotado, início' }, 'anotado'),
+      el('a', { class: 'botao', href: '#/novo' }, svg(ICONE.caneta), 'Anotar gasto'),
+      el('nav', { 'aria-label': 'Seções' }, itens.map(link(''))),
+      el('div', { class: 'rodape' },
+        el('strong', { text: estado.usuario.nome }),
+        el('span', { text: estado.familia.nome }),
+        el('button', { class: 'link-botao', type: 'button', onclick: sair }, 'Sair'))),
+    el('div', { class: 'principal' },
+      el('header', { class: 'topo' },
+        el('div', { class: 'topo-interno' },
+          inicioTopo,
+          el('h1', { class: 'titulo-tela', text: titulo }),
+          comMes ? seletorMes() : el('span'))),
+      el('main', { class: 'conteudo' }, ...conteudo)),
+    el('nav', { class: 'abas', 'aria-label': 'Seções' }, itens.map(link('aba'))),
+    ativo === '/novo' ? null : el('a', { class: 'fab', href: '#/novo' }, svg(ICONE.caneta), 'Anotar'));
 }
 
-// ---------- tela: login ----------
+// ---------- entrada: login e cadastro ----------
+
+function cabecalhoEntrada(lema) {
+  return el('div', { style: 'display: flex; flex-direction: column; gap: 10px' },
+    el('span', { class: 'marca-nome', 'aria-label': 'Anotado' }, 'anotado'),
+    el('p', { class: 'lema', text: lema }));
+}
 
 function telaLogin(v) {
   const erro = el('p', { class: 'erro', role: 'alert' });
@@ -268,16 +335,13 @@ function telaLogin(v) {
   const botao = el('button', { class: 'botao', type: 'submit' }, 'Entrar');
 
   const form = el('form', {
-    class: 'cartao', novalidate: true,
+    class: 'folha', novalidate: true,
     onsubmit: async (ev) => {
       ev.preventDefault();
       erro.textContent = '';
       botao.disabled = true;
       try {
-        const r = await api('/auth/login', { metodo: 'POST', corpo: { email: email.value, senha: senha.value } });
-        estado.token = r.token;
-        guardado(CHAVE_TOKEN, r.token);
-        location.hash = '#/';
+        entrarCom(await api('/auth/login', { metodo: 'POST', corpo: { email: email.value, senha: senha.value } }));
       } catch (e) {
         erro.textContent = e.message;
         botao.disabled = false;
@@ -285,15 +349,158 @@ function telaLogin(v) {
       }
     },
   },
-  el('h1', { text: 'Gastos da Família' }),
-  el('p', { class: 'rotulo', text: 'Entre com a sua conta para lançar e consultar os gastos.' }),
+  cabecalhoEntrada('Os gastos da casa, anotados e divididos.'),
   erro,
   el('label', { class: 'campo' }, 'E-mail', email),
   el('label', { class: 'campo' }, 'Senha', senha),
-  botao);
+  botao,
+  el('p', { class: 'troca' }, 'Ainda não tem conta? ', el('a', { href: '#/cadastro' }, 'Criar conta')));
 
-  montar(v, el('main', { class: 'login' }, form));
+  montar(v, el('main', { class: 'entrada' }, form));
   email.focus();
+}
+
+async function telaCadastro(v, params) {
+  const conviteUrl = params.get('convite') || '';
+  let modo = conviteUrl ? 'ENTRAR' : 'CRIAR';
+
+  const erro = el('p', { class: 'erro', role: 'alert', tabindex: '-1' });
+  const avisoConvite = el('p', { class: 'aviso-convite', hidden: true });
+  const nome = el('input', { type: 'text', autocomplete: 'given-name', maxlength: '60', required: true });
+  const email = el('input', { type: 'email', autocomplete: 'email', maxlength: '120', required: true });
+  const senha = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', maxlength: '72', required: true });
+  const nomeFamilia = el('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Casa da Ana e do Bruno' });
+  const codigo = el('input', {
+    type: 'text', maxlength: '7', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false',
+    value: conviteUrl.toUpperCase(), style: 'text-transform: uppercase; letter-spacing: .12em; font-weight: 700',
+    onchange: () => conferirConvite(),
+  });
+  const campoFamilia = el('label', { class: 'campo' }, 'Nome da família', nomeFamilia,
+    el('span', { class: 'ajuda', text: 'Depois você convida a outra pessoa com um código.' }));
+  const campoCodigo = el('label', { class: 'campo' }, 'Código de convite', codigo,
+    el('span', { class: 'ajuda', text: 'São 6 letras e números. Peça para quem criou a família.' }));
+  const botao = el('button', { class: 'botao', type: 'submit' }, 'Criar conta');
+
+  const botoesModo = [['CRIAR', 'Criar uma família'], ['ENTRAR', 'Tenho um código']].map(([valor, texto]) =>
+    el('button', {
+      type: 'button', class: 'segmento', 'aria-pressed': modo === valor, 'data-valor': valor,
+      onclick: () => { modo = valor; atualizar(); },
+    }, texto));
+
+  function atualizar() {
+    botoesModo.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.valor === modo)));
+    campoFamilia.hidden = modo !== 'CRIAR';
+    campoCodigo.hidden = modo !== 'ENTRAR';
+    avisoConvite.hidden = modo !== 'ENTRAR' || !avisoConvite.textContent;
+  }
+
+  async function conferirConvite() {
+    const c = codigo.value.trim();
+    avisoConvite.textContent = '';
+    if (c.length < 6) { atualizar(); return; }
+    try {
+      const r = await api(`/convites/${encodeURIComponent(c)}`);
+      avisoConvite.textContent = r.temVaga
+        ? `Você vai entrar na família ${r.nomeFamilia}.`
+        : `A família ${r.nomeFamilia} já tem duas pessoas.`;
+    } catch (e) {
+      avisoConvite.textContent = e.message;
+    }
+    atualizar();
+  }
+
+  function mostrarErro(texto) {
+    erro.textContent = texto;
+    erro.focus();
+  }
+
+  const form = el('form', {
+    class: 'folha', novalidate: true,
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      erro.textContent = '';
+      if (!nome.value.trim()) return mostrarErro('Informe seu nome.');
+      if (!email.value.trim()) return mostrarErro('Informe o e-mail.');
+      if (senha.value.length < 8) return mostrarErro('A senha precisa ter pelo menos 8 caracteres.');
+      if (modo === 'CRIAR' && !nomeFamilia.value.trim()) return mostrarErro('Dê um nome para a família.');
+      if (modo === 'ENTRAR' && !codigo.value.trim()) return mostrarErro('Digite o código de convite.');
+      botao.disabled = true;
+      try {
+        const r = await api('/auth/cadastro', {
+          metodo: 'POST',
+          corpo: {
+            nome: nome.value.trim(), email: email.value.trim(), senha: senha.value,
+            nomeFamilia: modo === 'CRIAR' ? nomeFamilia.value.trim() : null,
+            codigoConvite: modo === 'ENTRAR' ? codigo.value.trim() : null,
+          },
+        });
+        aviso(modo === 'CRIAR' ? 'Conta criada. Agora convide a outra pessoa.' : 'Conta criada. Bem-vindo à família.');
+        entrarCom(r, modo === 'CRIAR' ? '#/familia' : '#/');
+      } catch (e) {
+        mostrarErro(e.message);
+        botao.disabled = false;
+      }
+    },
+  },
+  cabecalhoEntrada('Crie sua conta para anotar e dividir os gastos da casa.'),
+  erro,
+  avisoConvite,
+  el('label', { class: 'campo' }, 'Seu nome', nome),
+  el('label', { class: 'campo' }, 'E-mail', email),
+  el('label', { class: 'campo' }, 'Senha', senha, el('span', { class: 'ajuda', text: 'Pelo menos 8 caracteres.' })),
+  el('fieldset', {}, el('legend', { text: 'Família' }), el('div', { class: 'segmentos' }, botoesModo)),
+  campoFamilia,
+  campoCodigo,
+  botao,
+  el('p', { class: 'troca' }, 'Já tem conta? ', el('a', { href: '#/login' }, 'Entrar')));
+
+  if (!montar(v, el('main', { class: 'entrada' }, form))) return;
+  atualizar();
+  nome.focus();
+  if (conviteUrl) conferirConvite();
+}
+
+// ---------- acerto: quem passa quanto para quem ----------
+
+function cartaoAcerto(acerto, { comTabela = false } = {}) {
+  if (sozinho()) {
+    return el('section', { class: 'folha acerto' },
+      el('h2', { text: 'Acerto do mês' }),
+      el('p', { class: 'sub', text: 'O acerto aparece quando a outra pessoa entrar na família.' }),
+      el('a', { class: 'botao secundario', href: '#/familia' }, svg(ICONE.familia), 'Convidar para a família'));
+  }
+  const saldos = acerto.saldos;
+  const zerado = !acerto.valorCentavos;
+  const devedor = zerado ? saldos[0].nome : acerto.devedor;
+  const credor = zerado ? saldos[1].nome : acerto.credor;
+
+  const frase = zerado
+    ? el('p', { class: 'frase', text: 'Contas acertadas neste mês.' })
+    : el('p', { class: 'frase' }, `${devedor} repassa `, el('mark', { class: 'marca', text: reais(acerto.valorCentavos) }), ` para ${credor}.`);
+
+  const fluxo = el('div', { class: 'fluxo', 'aria-hidden': 'true' },
+    el('div', { class: 'pessoa' }, el('span', { class: 'avatar', text: inicial(devedor) }), devedor),
+    el('div', { class: `seta${zerado ? ' zerada' : ''}` }, el('span', { class: 'valor', text: reais(acerto.valorCentavos) })),
+    el('div', { class: 'pessoa' }, el('span', { class: 'avatar', text: inicial(credor) }), credor));
+
+  const sinal = (c) => (c > 0 ? `+${reais(c)}` : c < 0 ? `−${reais(-c)}` : reais(0));
+  const tabela = comTabela ? el('table', { class: 'tabela' },
+    el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Despesas divididas' }),
+      saldos.map((s) => el('th', { scope: 'col', text: s.nome })))),
+    el('tbody', {},
+      el('tr', {}, el('th', { scope: 'row', style: 'font-weight: 400', text: 'Pagou' }),
+        saldos.map((s) => el('td', { text: reais(s.pagouCentavos) }))),
+      el('tr', {}, el('th', { scope: 'row', style: 'font-weight: 400', text: 'Cabia a cada um' }),
+        saldos.map((s) => el('td', { text: reais(s.cabiaCentavos) }))),
+      el('tr', { style: 'font-weight: 700' }, el('th', { scope: 'row', text: 'Saldo' }),
+        saldos.map((s) => el('td', {
+          class: s.saldoCentavos > 0 ? 'positivo' : s.saldoCentavos < 0 ? 'negativo' : null,
+          text: sinal(s.saldoCentavos),
+        }))))) : null;
+
+  return el('section', { class: 'folha acerto', 'aria-label': 'Acerto do mês' },
+    el('h2', { text: 'Acerto do mês' }), frase, fluxo, tabela,
+    el('p', { class: 'sub', text: 'Só as despesas da casa marcadas para divisão entram no acerto.' }));
 }
 
 // ---------- tela: lançamentos do mês ----------
@@ -308,12 +515,12 @@ function etiquetasDe(d) {
       .sort((a, b) => ordem.indexOf(a.pessoaId) - ordem.indexOf(b.pessoaId))
       .map((p) => pontosParaTexto(Math.round(Number(p.percentual) * 100)))
       .join('/');
-    lista.push(el('span', { class: 'etiqueta casa', text: `Casa · ${pct}` }));
+    lista.push(el('span', { class: 'etiqueta casa', text: `Casa, dividida ${pct}` }));
   } else {
-    lista.push(el('span', { class: 'etiqueta casa', text: 'Casa · sem divisão' }));
+    lista.push(el('span', { class: 'etiqueta casa', text: 'Casa, sem divisão' }));
   }
   if (d.criadoEm && diaSP(d.criadoEm) !== d.dataCompra) {
-    lista.push(el('span', { class: 'etiqueta', text: `lançada em ${ddmm(diaSP(d.criadoEm))}` }));
+    lista.push(el('span', { class: 'etiqueta', text: `anotada em ${ddmm(diaSP(d.criadoEm))}` }));
   }
   if (d.origem === 'FOTO') lista.push(el('span', { class: 'etiqueta', text: 'com comprovante' }));
   return lista;
@@ -321,39 +528,40 @@ function etiquetasDe(d) {
 
 function itemDespesa(d) {
   return el('a', { class: 'item', href: `#/editar/${encodeURIComponent(d.id)}` },
+    iconeCategoria(d.categoriaId),
     el('div', { class: 'info' },
       el('span', { class: 'titulo', text: d.descricao }),
-      el('span', { class: 'detalhe', text: `${d.categoriaNome} · pago por ${d.pagadorNome}` }),
+      el('span', { class: 'detalhe', text: `${d.categoriaNome}, pago por ${d.pagadorNome}` }),
       el('div', { class: 'etiquetas' }, etiquetasDe(d))),
     el('span', { class: 'preco', text: reais(d.valorCentavos) }));
 }
 
 function telaLista(v) {
-  const resumoBox = el('div', {}, el('p', { class: 'carregando', text: 'Carregando…' }));
-  const listaBox = el('div', { class: 'conteudo', style: 'padding: 0; gap: 16px' });
+  const acertoBox = el('div', {}, el('p', { class: 'carregando', text: 'Carregando…' }));
+  const totaisBox = el('div');
+  const listaBox = el('div', { class: 'coluna-lista' });
 
   const selCategoria = el('select', {
     onchange: () => { estado.filtroCategoria = selCategoria.value; carregarLista(); },
-  }, el('option', { value: '' }, 'Todas'),
-  estado.categorias.map((c) => el('option', { value: String(c.id) }, c.nome)));
+  }, el('option', { value: '' }, 'Todas'), estado.categorias.map((c) => el('option', { value: String(c.id) }, c.nome)));
   selCategoria.value = estado.filtroCategoria;
-
   const selTipo = el('select', {
     onchange: () => { estado.filtroTipo = selTipo.value; carregarLista(); },
-  }, el('option', { value: '' }, 'Todos'), el('option', { value: 'CASA' }, 'Da casa'),
-  el('option', { value: 'PESSOAL' }, 'Pessoal'));
+  }, el('option', { value: '' }, 'Todos'), el('option', { value: 'CASA' }, 'Da casa'), el('option', { value: 'PESSOAL' }, 'Pessoal'));
   selTipo.value = estado.filtroTipo;
 
   async function carregarResumo() {
     try {
       const r = await api(`/resumo?mes=${estado.mes}`);
-      resumoBox.replaceChildren(el('a', { class: 'cartao cartao-link', href: '#/resumo' },
-        el('div', { class: 'linha' },
-          el('span', { class: 'rotulo', text: 'Total do mês' }),
-          el('span', { class: 'valor-grande', text: reais(r.totalCentavos) })),
-        el('div', { class: 'faixa' }, el('span', { text: r.acerto.frase }), el('span', { text: 'Ver resumo ›' }))));
+      acertoBox.replaceChildren(cartaoAcerto(r.acerto));
+      totaisBox.replaceChildren(el('section', { class: 'folha' },
+        el('div', { class: 'linha' }, el('h2', { text: 'Total do mês' }), el('span', { class: 'numero grande', text: reais(r.totalCentavos) })),
+        el('div', { class: 'grade-2' },
+          el('div', { class: 'cifra casa' }, el('span', { text: 'Da casa' }), el('strong', { class: 'numero', text: reais(r.casaCentavos) })),
+          el('div', { class: 'cifra pessoal' }, el('span', { text: 'Pessoais' }), el('strong', { class: 'numero', text: reais(r.pessoalCentavos) }))),
+        el('a', { class: 'botao secundario so-computador', href: '#/resumo' }, svg(ICONE.resumo), 'Ver resumo do mês')));
     } catch (e) {
-      resumoBox.replaceChildren(el('p', { class: 'erro', role: 'alert', text: e.message }));
+      acertoBox.replaceChildren(el('p', { class: 'erro', role: 'alert', text: e.message }));
     }
   }
 
@@ -373,10 +581,15 @@ function telaLista(v) {
     const nos = [];
     if (filtrando) {
       const soma = despesas.reduce((s, d) => s + d.valorCentavos, 0);
-      nos.push(el('p', { class: 'nota', text: `${despesas.length} lançamento(s) no filtro · ${reais(soma)}` }));
+      nos.push(el('p', { class: 'nota', text: `${despesas.length} lançamento(s) no filtro, somando ${reais(soma)}` }));
     }
     if (despesas.length === 0) {
-      nos.push(el('p', { class: 'vazio', text: filtrando ? 'Nenhum lançamento com esses filtros.' : 'Nenhum lançamento neste mês.' }));
+      nos.push(filtrando
+        ? el('div', { class: 'vazio' }, el('strong', { text: 'Nada com esses filtros.' }), 'Troque a categoria ou o tipo.')
+        : el('div', { class: 'vazio' },
+          el('strong', { text: `Nenhum gasto anotado em ${soMes(estado.mes)}.` }),
+          'Anote o primeiro digitando os dados do comprovante.',
+          el('a', { class: 'botao', href: '#/novo', style: 'max-width: 260px' }, svg(ICONE.caneta), 'Anotar gasto')));
     }
     const porDia = new Map();
     for (const d of despesas) {
@@ -384,28 +597,29 @@ function telaLista(v) {
       porDia.get(d.dataCompra).push(d);
     }
     for (const [dia, itens] of porDia) {
-      nos.push(el('section', { class: 'grupo' }, el('h2', { text: diaPorExtenso(dia) }), itens.map(itemDespesa)));
+      const somaDia = itens.reduce((s, d) => s + d.valorCentavos, 0);
+      nos.push(el('section', { class: 'dia' },
+        el('div', { class: 'dia-cabeca' }, el('h3', { text: diaPorExtenso(dia) }), el('span', { text: reais(somaDia) })),
+        itens.map(itemDespesa)));
     }
     listaBox.replaceChildren(...nos);
   }
 
-  const ok = montar(v, el('div', { class: 'tela' },
-    topoComMes('Lançamentos'),
-    el('main', { class: 'conteudo' },
-      resumoBox,
-      el('div', { class: 'grade-2' },
-        el('label', { class: 'campo' }, 'Categoria', selCategoria),
-        el('label', { class: 'campo' }, 'Tipo', selTipo)),
-      listaBox),
-    el('div', { class: 'rodape-fixo' },
-      el('div', { class: 'interno' }, el('a', { class: 'botao', href: '#/novo' }, '+ Novo lançamento')))));
+  const ok = montar(v, casca({ ativo: '/', titulo: 'Lançamentos', comMes: true },
+    el('div', { class: 'duas-colunas' },
+      el('aside', {}, acertoBox, totaisBox),
+      el('div', { class: 'coluna-lista' },
+        el('div', { class: 'filtros' },
+          el('label', { class: 'campo' }, 'Categoria', selCategoria),
+          el('label', { class: 'campo' }, 'Tipo', selTipo)),
+        listaBox))));
   if (ok) {
     carregarResumo();
     carregarLista();
   }
 }
 
-// ---------- tela: cadastro e edição ----------
+// ---------- tela: anotar e editar ----------
 
 function grupoSegmentos(legenda, opcoes, atual, aoMudar) {
   const botoes = opcoes.map(([valor, texto]) => el('button', {
@@ -423,8 +637,9 @@ async function telaFormulario(v, id) {
   const eu = estado.usuario.pessoaId;
   const f = {
     descricao: '', valor: '', data: hojeSP(), categoriaId: '', tipo: 'CASA',
-    pagadorId: eu, donoId: eu, dividir: true, modo: 'IGUAL', pontos: '50',
+    pagadorId: eu, donoId: eu, dividir: !sozinho(), modo: 'IGUAL', pontos: '50',
   };
+  const titulo = id ? 'Editar lançamento' : 'Anotar gasto';
 
   if (id) {
     montar(v, el('p', { class: 'carregando', text: 'Carregando…' }));
@@ -432,21 +647,21 @@ async function telaFormulario(v, id) {
     try {
       d = await api(`/despesas/${encodeURIComponent(id)}`);
     } catch (e) {
-      montar(v, el('div', { class: 'tela' }, topoComVoltar('Editar lançamento'), telaErro(e.message)));
+      montar(v, casca({ ativo: '/novo', titulo, voltar: '#/' }, telaErro(e.message)));
       return;
     }
-    const minha = d.parcelas.find((p) => p.pessoaId === pessoas[0]?.id);
+    const primeira = d.parcelas.find((p) => p.pessoaId === pessoas[0]?.id);
     Object.assign(f, {
       descricao: d.descricao, valor: valorParaCampo(d.valorCentavos), data: d.dataCompra,
       categoriaId: String(d.categoriaId), tipo: d.tipo, pagadorId: d.pagadorId, donoId: d.donoId || eu,
-      dividir: d.tipo === 'CASA' ? d.dividir : true, modo: d.modoDivisao || 'IGUAL',
-      pontos: minha ? pontosParaTexto(Math.round(Number(minha.percentual) * 100)) : '50',
+      dividir: d.tipo === 'CASA' ? d.dividir : !sozinho(), modo: d.modoDivisao || 'IGUAL',
+      pontos: primeira ? pontosParaTexto(Math.round(Number(primeira.percentual) * 100)) : '50',
     });
   }
 
   const erro = el('p', { class: 'erro', role: 'alert', tabindex: '-1' });
-  const inDescricao = el('input', { type: 'text', maxlength: '120', value: f.descricao, required: true, autocomplete: 'off' });
   const inValor = el('input', { type: 'text', inputmode: 'decimal', value: f.valor, placeholder: '0,00', required: true, oninput: () => atualizarPrevia() });
+  const inDescricao = el('input', { type: 'text', maxlength: '120', value: f.descricao, required: true, autocomplete: 'off', placeholder: 'Ex.: Supermercado do mês' });
   const inData = el('input', { type: 'date', value: f.data, max: hojeSP(), required: true });
   const selCategoria = el('select', { required: true },
     el('option', { value: '' }, 'Escolha a categoria'),
@@ -454,9 +669,11 @@ async function telaFormulario(v, id) {
   selCategoria.value = f.categoriaId;
 
   const opcoesPessoas = pessoas.map((p) => [p.id, p.nome]);
-  const blocoDono = el('div', {},
+  const grupoPagou = grupoSegmentos('Quem pagou', opcoesPessoas, f.pagadorId, (x) => { f.pagadorId = x; atualizarPrevia(); });
+  const blocoDono = el('div', { style: 'display: flex; flex-direction: column; gap: 12px' },
     grupoSegmentos('De quem é o gasto', opcoesPessoas, f.donoId, (x) => { f.donoId = x; }),
-    el('p', { class: 'nota', style: 'margin-top: 12px', text: 'Despesa pessoal entra no subtotal de quem é o gasto e não entra no acerto.' }));
+    el('p', { class: 'nota', text: 'Despesa pessoal entra no subtotal de quem é o gasto e não entra no acerto.' }));
+  const notaSozinho = el('p', { class: 'nota' }, 'Para dividir gastos, convide a outra pessoa na tela ', el('a', { href: '#/familia' }, 'Família'), '.');
 
   const inDividir = el('input', { type: 'checkbox', checked: f.dividir, onchange: () => { f.dividir = inDividir.checked; atualizarVisibilidade(); } });
   const inPontos = el('input', { type: 'text', inputmode: 'decimal', value: f.pontos, oninput: () => atualizarPrevia() });
@@ -464,7 +681,7 @@ async function telaFormulario(v, id) {
   const blocoPct = el('div', { class: 'grade-2' },
     el('label', { class: 'campo' }, `${pessoas[0]?.nome ?? ''} (%)`, inPontos),
     el('div', { class: 'campo' }, `${pessoas[1]?.nome ?? ''} (%)`, outroPct));
-  const previa = el('section', { class: 'cartao', 'aria-label': 'Parcelas calculadas', 'aria-live': 'polite' });
+  const previa = el('section', { class: 'folha', style: 'background: var(--papel); box-shadow: none', 'aria-label': 'Parcelas calculadas', 'aria-live': 'polite' });
   const semDivisao = el('p', { class: 'nota', text: 'Sem divisão: o gasto fica com quem pagou, entra no subtotal da casa e não entra no acerto.' });
   const blocoModo = el('div', { style: 'display: flex; flex-direction: column; gap: 12px' },
     grupoSegmentos('Como dividir', [['IGUAL', 'Meio a meio'], ['PERCENTUAL', 'Percentual']], f.modo,
@@ -474,34 +691,30 @@ async function telaFormulario(v, id) {
     el('label', { class: 'marcador' }, 'Dividir entre o casal?', inDividir), semDivisao, blocoModo);
 
   function atualizarVisibilidade() {
-    blocoDono.hidden = f.tipo !== 'PESSOAL';
-    blocoCasa.hidden = f.tipo !== 'CASA';
+    grupoPagou.hidden = sozinho();
+    blocoDono.hidden = f.tipo !== 'PESSOAL' || sozinho();
+    blocoCasa.hidden = f.tipo !== 'CASA' || sozinho();
+    notaSozinho.hidden = !sozinho();
     semDivisao.hidden = f.dividir;
     blocoModo.hidden = !f.dividir;
     blocoPct.hidden = f.modo !== 'PERCENTUAL';
     atualizarPrevia();
   }
 
-  function pontosPrimeira() {
-    return f.modo === 'IGUAL' ? 5000 : lerPontos(inPontos.value);
-  }
+  const pontosPrimeira = () => (f.modo === 'IGUAL' ? 5000 : lerPontos(inPontos.value));
 
   function atualizarPrevia() {
     const p1 = lerPontos(inPontos.value);
     outroPct.textContent = p1 === null ? '—' : pontosParaTexto(10000 - p1);
-    if (blocoModo.hidden) return;
+    if (blocoModo.hidden || blocoCasa.hidden) return;
     const valor = lerValor(inValor.value);
     const pontos = pontosPrimeira();
-    if (pessoas.length !== 2) {
-      previa.replaceChildren(el('p', { class: 'rotulo', text: 'A divisão funciona para famílias com duas pessoas.' }));
-      return;
-    }
     if (!valor) {
-      previa.replaceChildren(el('p', { class: 'rotulo', text: 'Informe o valor para ver as parcelas.' }));
+      previa.replaceChildren(el('p', { class: 'sub', text: 'Informe o valor para ver as parcelas.' }));
       return;
     }
     if (pontos === null) {
-      previa.replaceChildren(el('p', { class: 'rotulo', text: 'Informe um percentual entre 0 e 100.' }));
+      previa.replaceChildren(el('p', { class: 'sub', text: 'Informe um percentual entre 0 e 100.' }));
       return;
     }
     const parcelas = dividir(valor, [[pessoas[0].id, pontos], [pessoas[1].id, 10000 - pontos]], f.pagadorId);
@@ -511,13 +724,13 @@ async function telaFormulario(v, id) {
     const sobrouCentavo = (valor * pontos) % 10000 !== 0;
     previa.replaceChildren(
       ...parcelas.map((p, i) => el('div', { class: 'linha' },
-        el('span', { text: `Parcela de ${pessoas[i].nome}` }), el('strong', { text: reais(p.valor) }))),
-      el('div', { class: 'linha rotulo' }, el('span', { text: 'Soma das parcelas' }), el('span', { text: reais(valor) })),
-      sobrouCentavo ? el('p', { class: 'rotulo', text: 'Sobrou centavo no arredondamento: ficou com quem tinha a maior fração (no meio a meio, com quem pagou).' }) : null,
-      el('p', { class: 'faixa', text: `${outro.nome} passa a dever ${reais(devido)} a ${pagador.nome}.` }));
+        el('span', { text: `Parte de ${pessoas[i].nome}` }), el('strong', { text: reais(p.valor) }))),
+      el('div', { class: 'linha sub' }, el('span', { text: 'Soma das partes' }), el('span', { text: reais(valor) })),
+      sobrouCentavo ? el('p', { class: 'sub', text: 'Sobrou centavo no arredondamento: ficou com quem tinha a maior fração (no meio a meio, com quem pagou).' }) : null,
+      el('p', { style: 'font-weight: 700' }, `${outro.nome} passa a dever `, el('mark', { class: 'marca', text: reais(devido) }), ` a ${pagador.nome}.`));
   }
 
-  const botaoSalvar = el('button', { class: 'botao', type: 'submit' }, id ? 'Salvar alterações' : 'Salvar lançamento');
+  const botaoSalvar = el('button', { class: 'botao', type: 'submit' }, id ? 'Salvar alterações' : 'Anotar gasto');
   let confirmando = false;
   let temporizador;
   const botaoExcluir = id ? el('button', {
@@ -554,17 +767,17 @@ async function telaFormulario(v, id) {
   }
 
   const form = el('form', {
-    class: 'conteudo', novalidate: true,
+    class: 'folha formulario', novalidate: true,
     onsubmit: async (ev) => {
       ev.preventDefault();
       erro.textContent = '';
       const valor = lerValor(inValor.value);
-      if (!inDescricao.value.trim()) return mostrarErro('Informe a descrição.');
       if (!valor) return mostrarErro('Informe um valor válido, como 99,99.');
+      if (!inDescricao.value.trim()) return mostrarErro('Informe a descrição.');
       if (!inData.value) return mostrarErro('Informe a data da compra.');
       if (!selCategoria.value) return mostrarErro('Escolha a categoria.');
       const casa = f.tipo === 'CASA';
-      const divide = casa && f.dividir;
+      const divide = casa && f.dividir && !sozinho();
       const percentual = divide && f.modo === 'PERCENTUAL';
       const pontos = pontosPrimeira();
       if (percentual && pontos === null) return mostrarErro('Informe um percentual entre 0 e 100.');
@@ -575,13 +788,11 @@ async function telaFormulario(v, id) {
         dataCompra: inData.value,
         categoriaId: Number(selCategoria.value),
         tipo: f.tipo,
-        pagadorId: f.pagadorId,
-        donoId: casa ? null : f.donoId,
+        pagadorId: sozinho() ? eu : f.pagadorId,
+        donoId: casa ? null : (sozinho() ? eu : f.donoId),
         dividir: divide,
         modoDivisao: divide ? f.modo : null,
-        percentuais: percentual
-          ? { [pessoas[0].id]: pontos / 100, [pessoas[1].id]: (10000 - pontos) / 100 }
-          : null,
+        percentuais: percentual ? { [pessoas[0].id]: pontos / 100, [pessoas[1].id]: (10000 - pontos) / 100 } : null,
       };
       botaoSalvar.disabled = true;
       try {
@@ -590,7 +801,7 @@ async function telaFormulario(v, id) {
           : await api('/despesas', { metodo: 'POST', corpo });
         const mes = salvo.dataCompra.slice(0, 7);
         definirMes(mes);
-        aviso(`Lançamento salvo em ${nomeMes(mes).toLowerCase()}.`);
+        aviso(id ? 'Alterações salvas.' : `Gasto anotado em ${soMes(mes)}.`);
         location.hash = '#/';
       } catch (e) {
         mostrarErro(e.message);
@@ -599,87 +810,202 @@ async function telaFormulario(v, id) {
     },
   },
   erro,
+  el('label', { class: 'campo campo-valor' }, 'Valor (R$)', inValor),
   el('label', { class: 'campo' }, 'Descrição', inDescricao),
   el('div', { class: 'grade-2' },
-    el('label', { class: 'campo' }, 'Valor (R$)', inValor),
-    el('label', { class: 'campo' }, 'Data da compra', inData)),
-  el('p', { class: 'rotulo', style: 'margin-top: -8px', text: 'A data da compra define o mês do lançamento.' }),
-  el('label', { class: 'campo' }, 'Categoria', selCategoria),
+    el('label', { class: 'campo' }, 'Data da compra', inData),
+    el('label', { class: 'campo' }, 'Categoria', selCategoria)),
+  el('p', { class: 'sub', style: 'margin-top: -6px', text: 'A data da compra define o mês do lançamento.' }),
   grupoSegmentos('Tipo de despesa', [['CASA', 'Da casa'], ['PESSOAL', 'Pessoal']], f.tipo,
     (x) => { f.tipo = x; atualizarVisibilidade(); }),
-  grupoSegmentos('Quem pagou', opcoesPessoas, f.pagadorId, (x) => { f.pagadorId = x; atualizarPrevia(); }),
+  grupoPagou,
   blocoDono,
   blocoCasa,
+  notaSozinho,
   botaoSalvar,
   botaoExcluir);
 
-  if (montar(v, el('div', { class: 'tela' }, topoComVoltar(id ? 'Editar lançamento' : 'Novo lançamento'), form))) {
+  if (montar(v, casca({ ativo: '/novo', titulo, voltar: '#/' }, form))) {
     atualizarVisibilidade();
-    if (!id) inDescricao.focus();
+    if (!id) inValor.focus();
   }
 }
 
 // ---------- tela: resumo do mês ----------
 
+function graficoCategorias(r) {
+  if (r.porCategoria.length === 0) return el('p', { class: 'sub', text: 'Nenhum gasto neste mês.' });
+  const maior = Math.max(...r.porCategoria.map((c) => c.valorCentavos));
+  const comGasto = new Set(r.porCategoria.map((c) => c.categoriaId));
+  const semGasto = estado.categorias.filter((c) => !comGasto.has(c.id)).map((c) => c.nome);
+  return el('div', { class: 'barras' },
+    r.porCategoria.map((c) => {
+      const pct = Math.round((c.valorCentavos / r.totalCentavos) * 100);
+      return el('div', { class: 'barra-linha' },
+        iconeCategoria(c.categoriaId),
+        el('div', {},
+          el('div', { class: 'barra-topo' },
+            el('span', {}, c.nome, el('span', { class: 'pct', text: `${pct}%` })),
+            el('strong', { text: reais(c.valorCentavos) })),
+          el('div', { class: 'trilho', 'aria-hidden': 'true' },
+            el('span', { style: `width: ${(c.valorCentavos / maior) * 100}%` }))));
+    }),
+    semGasto.length ? el('p', { class: 'sub', text: `Sem gastos: ${listaEmTexto(semGasto)}.` }) : null);
+}
+
+function graficoEvolucao(r) {
+  const totais = r.evolucao.map((m) => m.casaCentavos + m.pessoalCentavos);
+  const maior = Math.max(1, ...totais);
+  return el('div', {},
+    el('div', { class: 'colunas', role: 'list' },
+      r.evolucao.map((m, i) => {
+        const total = totais[i];
+        const atual = m.mes === r.mes;
+        const hCasa = (m.casaCentavos / maior) * 100;
+        const hPessoal = (m.pessoalCentavos / maior) * 100;
+        const descricao = `${nomeMes(m.mes)}: casa ${reais(m.casaCentavos)}, pessoal ${reais(m.pessoalCentavos)}, total ${reais(total)}`;
+        return el('div', { class: `coluna${atual ? ' atual' : ''}`, role: 'listitem', tabindex: '0', 'aria-label': descricao },
+          atual && total > 0 ? el('span', { class: 'total-col', 'aria-hidden': 'true', text: reais(total) }) : null,
+          el('div', { class: 'dica', 'aria-hidden': 'true' },
+            el('strong', { text: nomeMes(m.mes) }), el('br'),
+            `Casa ${reais(m.casaCentavos)}`, el('br'), `Pessoal ${reais(m.pessoalCentavos)}`),
+          el('div', { class: 'pilha', 'aria-hidden': 'true' },
+            m.pessoalCentavos > 0 ? el('div', { class: 'seg-pessoal', style: `height: ${hPessoal}%` }) : null,
+            m.casaCentavos > 0 ? el('div', { class: `seg-casa${m.pessoalCentavos > 0 ? '' : ' topo-seg'}`, style: `height: ${hCasa}%` }) : null),
+          el('span', { class: 'rotulo-mes', 'aria-hidden': 'true', text: mesCurto(m.mes) }));
+      })),
+    el('div', { class: 'base-grafico' }),
+    el('div', { class: 'legenda', style: 'margin-top: 10px' },
+      el('span', {}, el('i', { style: 'background: var(--caneta)' }), 'Da casa'),
+      el('span', {}, el('i', { style: 'background: var(--pessoal)' }), 'Pessoal')));
+}
+
+function comparacao(r) {
+  const anterior = soMes(somarMes(r.mes, -1));
+  if (r.totalMesAnteriorCentavos === 0) {
+    return el('p', { class: 'comparacao', text: `${maiuscula(anterior)} não tem gastos anotados para comparar.` });
+  }
+  const diferenca = r.totalCentavos - r.totalMesAnteriorCentavos;
+  if (diferenca === 0) return el('p', { class: 'comparacao' }, svg(ICONE.igual), `Igual a ${anterior}.`);
+  const pct = Math.round((Math.abs(diferenca) / r.totalMesAnteriorCentavos) * 100);
+  return el('p', { class: 'comparacao' },
+    svg(diferenca > 0 ? ICONE.sobe : ICONE.desce),
+    `${reais(Math.abs(diferenca))} a ${diferenca > 0 ? 'mais' : 'menos'} que em ${anterior} (${pct}%).`);
+}
+
 async function telaResumo(v) {
-  const corpo = el('main', { class: 'conteudo' }, el('p', { class: 'carregando', text: 'Carregando…' }));
-  if (!montar(v, el('div', { class: 'tela' }, topoComMes('Resumo do mês'), corpo))) return;
+  const corpo = el('div', { class: 'resumo-grade' }, el('p', { class: 'carregando largo', text: 'Carregando…' }));
+  if (!montar(v, casca({ ativo: '/resumo', titulo: 'Resumo do mês', comMes: true }, corpo))) return;
 
   let r;
   try {
     r = await api(`/resumo?mes=${estado.mes}`);
   } catch (e) {
-    corpo.replaceChildren(el('p', { class: 'erro', role: 'alert', text: e.message }));
+    corpo.replaceChildren(telaErro(e.message));
     return;
   }
   if (v !== versao) return;
 
-  const maior = Math.max(1, ...r.porCategoria.map((c) => c.valorCentavos));
-  const comGasto = new Set(r.porCategoria.map((c) => c.categoriaId));
-  const semGasto = estado.categorias.filter((c) => !comGasto.has(c.id)).map((c) => c.nome);
-
-  const sinal = (c) => (c > 0 ? `+${reais(c)}` : c < 0 ? `−${reais(-c)}` : reais(0));
-  const saldos = r.acerto.saldos;
+  // O valor nunca quebra no meio ("R$" numa linha e o número na outra)
+  const manchete = r.totalCentavos > 0
+    ? [`Em ${soMes(r.mes)}, ${sozinho() ? 'você gastou' : 'vocês gastaram'} `,
+      el('span', { style: 'white-space: nowrap', text: reais(r.totalCentavos) }), '.']
+    : [`Nenhum gasto anotado em ${soMes(r.mes)}.`];
 
   corpo.replaceChildren(
-    el('section', { class: 'cartao' },
-      el('div', {}, el('p', { class: 'rotulo', text: 'Total registrado no mês' }),
-        el('p', { class: 'valor-grande', text: reais(r.totalCentavos) })),
-      el('div', { class: 'grade-2' },
-        el('div', { class: 'mini casa' }, el('span', { text: 'Da casa' }), el('strong', { text: reais(r.casaCentavos) })),
-        el('div', { class: 'mini pessoal' }, el('span', { text: 'Pessoais' }), el('strong', { text: reais(r.pessoalCentavos) }))),
-      r.pessoalPorPessoa.map((p) => el('div', { class: 'linha' },
-        el('span', { text: `Pessoal de ${p.nome}` }), el('strong', { text: reais(p.valorCentavos) })))),
+    el('section', { class: 'folha largo' },
+      el('p', { class: 'manchete' }, ...manchete),
+      comparacao(r),
+      el('div', { class: 'grade-2', style: 'grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))' },
+        el('div', { class: 'cifra casa' }, el('span', { text: 'Da casa' }), el('strong', { class: 'numero', text: reais(r.casaCentavos) })),
+        el('div', { class: 'cifra pessoal' }, el('span', { text: 'Pessoais' }), el('strong', { class: 'numero', text: reais(r.pessoalCentavos) }),
+          r.pessoalPorPessoa.map((p) => el('span', { text: `${p.nome}: ${reais(p.valorCentavos)}` }))),
+        el('div', { class: 'cifra neutra' }, el('span', { text: 'Lançamentos' }), el('strong', { class: 'numero', text: String(r.quantidade) })))),
+    cartaoAcerto(r.acerto, { comTabela: true }),
+    el('section', { class: 'folha' }, el('h2', { text: 'Por categoria' }), graficoCategorias(r)),
+    el('section', { class: 'folha' }, el('h2', { text: 'Últimos 6 meses' }), graficoEvolucao(r)),
+    el('section', { class: 'folha' },
+      el('h2', { text: 'Maiores gastos do mês' }),
+      r.maiores.length === 0 ? el('p', { class: 'sub', text: 'Nenhum gasto neste mês.' })
+        : el('ol', { class: 'ranking' }, r.maiores.map((m, i) => el('li', {},
+          el('span', { class: 'pos', text: String(i + 1) }),
+          el('a', { class: 'desc', href: `#/editar/${encodeURIComponent(m.id)}`, style: 'text-decoration: none; color: inherit' },
+            el('strong', { text: m.descricao }),
+            el('span', { text: `${m.categoriaNome}, ${diaPorExtenso(m.dataCompra)}` })),
+          el('strong', { text: reais(m.valorCentavos) }))))));
+}
 
-    el('section', { class: 'cartao' },
-      el('h2', { style: 'font-size: 15px', text: 'Por categoria' }),
-      r.porCategoria.length === 0 ? el('p', { class: 'rotulo', text: 'Nenhum gasto neste mês.' }) : null,
-      r.porCategoria.map((c) => el('div', { style: 'display: flex; flex-direction: column; gap: 4px' },
-        el('div', { class: 'linha' }, el('span', { text: c.nome }), el('strong', { text: reais(c.valorCentavos) })),
-        el('div', { class: 'barra', 'aria-hidden': 'true' },
-          el('span', { style: `width: ${Math.max(2, Math.round((c.valorCentavos / maior) * 100))}%` })))),
-      r.porCategoria.length > 0 && semGasto.length > 0
-        ? el('p', { class: 'rotulo', text: `${listaEmTexto(semGasto)}: R$ 0,00` }) : null),
+// ---------- tela: família ----------
 
-    el('section', { class: 'cartao destaque' },
-      el('h2', { style: 'font-size: 15px', text: 'Acerto do mês' }),
-      el('p', { class: 'faixa', style: 'font-size: 17px', text: r.acerto.frase }),
-      el('table', {},
-        el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Despesas divididas' }),
-          saldos.map((s) => el('th', { scope: 'col', text: s.nome })))),
-        el('tbody', {},
-          el('tr', {}, el('th', { scope: 'row', style: 'font-weight: 400', text: 'Pagou' }),
-            saldos.map((s) => el('td', { text: reais(s.pagouCentavos) }))),
-          el('tr', {}, el('th', { scope: 'row', style: 'font-weight: 400', text: 'Cabia a cada um' }),
-            saldos.map((s) => el('td', { text: reais(s.cabiaCentavos) }))),
-          el('tr', { style: 'font-weight: 700' }, el('th', { scope: 'row', text: 'Saldo' }),
-            saldos.map((s) => el('td', {
-              class: s.saldoCentavos > 0 ? 'positivo' : s.saldoCentavos < 0 ? 'negativo' : null,
-              text: sinal(s.saldoCentavos),
-            }))))),
-      el('p', { class: 'rotulo', text: 'Só despesas da casa marcadas para divisão entram no acerto.' })),
+async function telaFamilia(v) {
+  const corpo = el('div', { class: 'resumo-grade' }, el('p', { class: 'carregando largo', text: 'Carregando…' }));
+  if (!montar(v, casca({ ativo: '/familia', titulo: 'Família' }, corpo))) return;
 
-    el('a', { class: 'botao secundario', href: '#/' }, `Ver lançamentos de ${nomeMes(estado.mes).toLowerCase()}`));
+  async function desenhar() {
+    let fam;
+    try {
+      fam = await api('/familia');
+    } catch (e) {
+      corpo.replaceChildren(telaErro(e.message));
+      return;
+    }
+    if (v !== versao) return;
+    estado.familia = fam;
+    estado.pessoas = fam.membros;
+    const link = `${location.origin}${location.pathname}#/cadastro?convite=${fam.codigoConvite}`;
+
+    const membros = el('section', { class: 'folha' },
+      el('h2', { text: fam.nome }),
+      el('div', { class: 'membros' }, fam.membros.map((p) => el('div', { class: 'membro' },
+        el('span', { class: 'avatar', 'aria-hidden': 'true', text: inicial(p.nome) }),
+        el('span', {}, p.nome, p.id === estado.usuario.pessoaId ? el('small', { text: ' (você)' }) : null)))),
+      fam.completa
+        ? el('p', { class: 'sub', text: `${listaEmTexto(fam.membros.map((p) => p.nome))} dividem as despesas da casa.` })
+        : el('p', { class: 'sub', text: 'Falta uma pessoa para dividir as despesas da casa.' }));
+
+    let convite = null;
+    if (!fam.completa) {
+      convite = el('section', { class: 'folha', 'aria-label': 'Convite' },
+        el('h2', { text: 'Convide a outra pessoa' }),
+        el('p', { class: 'sub', text: 'Mande o link. Ou peça para ela abrir o Anotado, tocar em Criar conta e digitar este código:' }),
+        el('p', { class: 'codigo', 'aria-label': `Código ${fam.codigoConvite.split('').join(' ')}`, text: fam.codigoConvite }),
+        el('button', {
+          class: 'botao', type: 'button',
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(link);
+              aviso('Link de convite copiado.');
+            } catch {
+              aviso(`Não deu para copiar. O link é: ${link}`);
+            }
+          },
+        }, svg(ICONE.copiar), 'Copiar link de convite'),
+        navigator.share ? el('button', {
+          class: 'botao secundario', type: 'button',
+          onclick: () => navigator.share({ title: 'Anotado', text: `Entre na família ${fam.nome} no Anotado:`, url: link }).catch(() => {}),
+        }, svg(ICONE.compartilhar), 'Compartilhar') : null,
+        el('button', {
+          class: 'link-botao', type: 'button',
+          onclick: async () => {
+            try {
+              await api('/familia/novo-codigo', { metodo: 'POST' });
+              aviso('Código novo gerado. O anterior não vale mais.');
+              desenhar();
+            } catch (e) {
+              aviso(e.message);
+            }
+          },
+        }, 'Gerar outro código'));
+    }
+
+    const conta = el('section', { class: 'folha' },
+      el('h2', { text: 'Sua conta' }),
+      el('p', { class: 'sub', text: `Conectado como ${estado.usuario.nome}.` }),
+      el('button', { class: 'botao secundario', type: 'button', onclick: sair }, 'Sair'));
+
+    corpo.replaceChildren(membros, convite, conta);
+  }
+  desenhar();
 }
 
 // ---------- início ----------

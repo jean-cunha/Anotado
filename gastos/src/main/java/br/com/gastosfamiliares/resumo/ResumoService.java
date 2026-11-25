@@ -5,6 +5,7 @@ import br.com.gastosfamiliares.resumo.Acerto.SaldoPessoa;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
@@ -22,16 +23,28 @@ public class ResumoService {
     public record ValorPorCategoria(short categoriaId, String nome, long valorCentavos) {
     }
 
-    public record Resumo(String mes, long totalCentavos, long casaCentavos, long pessoalCentavos,
-                         List<ValorPorPessoa> pessoalPorPessoa, List<ValorPorCategoria> porCategoria,
-                         Acerto acerto) {
+    public record MesTotal(String mes, long casaCentavos, long pessoalCentavos) {
     }
+
+    public record MaiorGasto(UUID id, String descricao, long valorCentavos, LocalDate dataCompra,
+                             short categoriaId, String categoriaNome, String tipo) {
+    }
+
+    public record Resumo(String mes, long totalCentavos, long casaCentavos, long pessoalCentavos, int quantidade,
+                         long totalMesAnteriorCentavos,
+                         List<ValorPorPessoa> pessoalPorPessoa, List<ValorPorCategoria> porCategoria,
+                         List<MesTotal> evolucao, List<MaiorGasto> maiores, Acerto acerto) {
+    }
+
+    /** Quantos meses o gráfico de evolução mostra (o mês consultado e os 5 anteriores). */
+    static final int MESES_EVOLUCAO = 6;
 
     // Cada despesa conta uma vez: soma despesa.valor, nunca as parcelas
     static final String SQL_TOTAIS = """
             SELECT COALESCE(SUM(valor_centavos), 0)::bigint AS total,
                    COALESCE(SUM(valor_centavos) FILTER (WHERE tipo = 'CASA'), 0)::bigint AS casa,
-                   COALESCE(SUM(valor_centavos) FILTER (WHERE tipo = 'PESSOAL'), 0)::bigint AS pessoal
+                   COALESCE(SUM(valor_centavos) FILTER (WHERE tipo = 'PESSOAL'), 0)::bigint AS pessoal,
+                   COUNT(*)::int AS quantidade
               FROM despesa
              WHERE familia_id = :familia AND data_compra >= :inicio AND data_compra < :fim
             """;
@@ -71,6 +84,27 @@ public class ResumoService {
              ORDER BY p.nome
             """;
 
+    // Um ponto por mês, inclusive meses sem gasto (LEFT JOIN na série de meses)
+    static final String SQL_EVOLUCAO = """
+            SELECT to_char(m, 'YYYY-MM') AS mes,
+                   COALESCE(SUM(d.valor_centavos) FILTER (WHERE d.tipo = 'CASA'), 0)::bigint AS casa,
+                   COALESCE(SUM(d.valor_centavos) FILTER (WHERE d.tipo = 'PESSOAL'), 0)::bigint AS pessoal
+              FROM generate_series(CAST(:primeiro AS date), CAST(:inicio AS date), interval '1 month') AS m
+              LEFT JOIN despesa d ON d.familia_id = :familia
+                                 AND d.data_compra >= m AND d.data_compra < m + interval '1 month'
+             GROUP BY m
+             ORDER BY m
+            """;
+
+    static final String SQL_MAIORES = """
+            SELECT d.id, d.descricao, d.valor_centavos, d.data_compra, c.id AS categoria_id,
+                   c.nome AS categoria_nome, d.tipo
+              FROM despesa d JOIN categoria c ON c.id = d.categoria_id
+             WHERE d.familia_id = :familia AND d.data_compra >= :inicio AND d.data_compra < :fim
+             ORDER BY d.valor_centavos DESC, d.data_compra DESC
+             LIMIT 5
+            """;
+
     private final JdbcClient jdbc;
 
     public ResumoService(JdbcClient jdbc) {
@@ -82,10 +116,22 @@ public class ResumoService {
         var inicio = mes.atDay(1);
         var fim = mes.plusMonths(1).atDay(1);
 
-        long[] totais = jdbc.sql(SQL_TOTAIS)
+        long[] totais = totais(familia, inicio, fim);
+        long[] anterior = totais(familia, mes.minusMonths(1).atDay(1), inicio);
+
+        List<MesTotal> evolucao = jdbc.sql(SQL_EVOLUCAO)
+                .param("familia", familia)
+                .param("primeiro", mes.minusMonths(MESES_EVOLUCAO - 1).atDay(1))
+                .param("inicio", inicio)
+                .query((rs, i) -> new MesTotal(rs.getString("mes"), rs.getLong("casa"), rs.getLong("pessoal")))
+                .list();
+
+        List<MaiorGasto> maiores = jdbc.sql(SQL_MAIORES)
                 .param("familia", familia).param("inicio", inicio).param("fim", fim)
-                .query((rs, i) -> new long[]{rs.getLong("total"), rs.getLong("casa"), rs.getLong("pessoal")})
-                .single();
+                .query((rs, i) -> new MaiorGasto(rs.getObject("id", UUID.class), rs.getString("descricao"),
+                        rs.getLong("valor_centavos"), rs.getObject("data_compra", LocalDate.class),
+                        rs.getShort("categoria_id"), rs.getString("categoria_nome"), rs.getString("tipo")))
+                .list();
 
         List<ValorPorPessoa> pessoal = jdbc.sql(SQL_PESSOAL_POR_PESSOA)
                 .param("familia", familia).param("inicio", inicio).param("fim", fim)
@@ -105,6 +151,15 @@ public class ResumoService {
                         rs.getLong("pagou"), rs.getLong("cabia")))
                 .list();
 
-        return new Resumo(mes.toString(), totais[0], totais[1], totais[2], pessoal, categorias, Acerto.de(saldos));
+        return new Resumo(mes.toString(), totais[0], totais[1], totais[2], (int) totais[3], anterior[0],
+                pessoal, categorias, evolucao, maiores, Acerto.de(saldos));
+    }
+
+    private long[] totais(UUID familia, LocalDate inicio, LocalDate fim) {
+        return jdbc.sql(SQL_TOTAIS)
+                .param("familia", familia).param("inicio", inicio).param("fim", fim)
+                .query((rs, i) -> new long[]{rs.getLong("total"), rs.getLong("casa"), rs.getLong("pessoal"),
+                        rs.getInt("quantidade")})
+                .single();
     }
 }

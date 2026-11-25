@@ -221,7 +221,151 @@ class ApiIntegracaoTest {
                 .andExpect(jsonPath("$.length()").value(2));
     }
 
+    // ---------- Cadastro e famílias ----------
+
+    @Test
+    @DisplayName("Cadastro cria família; a segunda pessoa entra pelo código; a terceira é recusada")
+    void cadastroEConvite() throws Exception {
+        JsonNode dani = cadastrar("Dani", "dani@casa.com", "senha-forte-1", "Casa da Dani", null)
+                .andExpect(status().isCreated()).andReturnJson();
+        String tokenDani = dani.get("token").asText();
+        String codigo = json.readTree(mvc.perform(get("/api/familia").header("Authorization", "Bearer " + tokenDani))
+                .andExpect(jsonPath("$.nome").value("Casa da Dani"))
+                .andExpect(jsonPath("$.completa").value(false))
+                .andExpect(jsonPath("$.membros.length()").value(1))
+                .andReturn().getResponse().getContentAsString()).get("codigoConvite").asText();
+
+        // Convite público mostra o nome da família
+        mvc.perform(get("/api/convites/" + codigo.toLowerCase()))
+                .andExpect(jsonPath("$.nomeFamilia").value("Casa da Dani"))
+                .andExpect(jsonPath("$.temVaga").value(true));
+
+        JsonNode edu = cadastrar("Edu", "edu@casa.com", "senha-forte-2", null, codigo.toLowerCase())
+                .andExpect(status().isCreated()).andReturnJson();
+        assertEquals(dani.get("familiaId").asText(), edu.get("familiaId").asText());
+
+        mvc.perform(get("/api/familia").header("Authorization", "Bearer " + tokenDani))
+                .andExpect(jsonPath("$.completa").value(true))
+                .andExpect(jsonPath("$.membros.length()").value(2));
+
+        cadastrar("Fabi", "fabi@casa.com", "senha-forte-3", null, codigo)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("Esta família já tem duas pessoas."));
+    }
+
+    @Test
+    @DisplayName("Cadastro recusa e-mail repetido, senha curta, código inválido e família sem nome")
+    void cadastroRecusas() throws Exception {
+        cadastrar("Outra Ana", "ANA@teste.com", "senha-forte-1", "X", null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("Já existe uma conta com este e-mail."));
+        cadastrar("Gil", "gil@casa.com", "curta", "X", null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("A senha precisa ter entre 8 e 72 caracteres."));
+        cadastrar("Gil", "gil@casa.com", "senha-forte-1", null, "ZZZZZZ")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("Código de convite inválido. Confira com quem te convidou."));
+        cadastrar("Gil", "gil@casa.com", "senha-forte-1", "  ", null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("Dê um nome para a família ou use um código de convite."));
+    }
+
+    @Test
+    @DisplayName("Gerar novo código invalida o antigo")
+    void novoCodigo() throws Exception {
+        String tokenDani = cadastrar("Dani", "dani@casa.com", "senha-forte-1", "Casa da Dani", null)
+                .andReturnJson().get("token").asText();
+        String antigo = json.readTree(mvc.perform(get("/api/familia").header("Authorization", "Bearer " + tokenDani))
+                .andReturn().getResponse().getContentAsString()).get("codigoConvite").asText();
+        String novo = json.readTree(mvc.perform(post("/api/familia/novo-codigo")
+                        .header("Authorization", "Bearer " + tokenDani))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("codigoConvite").asText();
+        org.junit.jupiter.api.Assertions.assertNotEquals(antigo, novo);
+        mvc.perform(get("/api/convites/" + antigo)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/convites/" + novo)).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Família com uma pessoa só não pode dividir despesa")
+    void familiaSozinhaNaoDivide() throws Exception {
+        JsonNode dani = cadastrar("Dani", "dani@casa.com", "senha-forte-1", "Casa da Dani", null).andReturnJson();
+        Map<String, Object> pedido = casa("Mercado", 1000, "2026-03-10", 1,
+                UUID.fromString(dani.get("pessoaId").asText()), true);
+        enviar(dani.get("token").asText(), pedido)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("A divisão funciona para famílias com exatamente duas pessoas."));
+    }
+
+    @Test
+    @DisplayName("Depois de 5 senhas erradas, o login daquele e-mail responde 429")
+    void limiteDeTentativas() throws Exception {
+        cadastrar("Hugo", "hugo@casa.com", "senha-forte-1", "Casa do Hugo", null).andExpect(status().isCreated());
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"hugo@casa.com\",\"senha\":\"errada\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"hugo@casa.com\",\"senha\":\"senha-forte-1\"}"))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    @DisplayName("Resumo traz mês anterior, 6 meses de evolução e os maiores gastos")
+    void resumoCompleto() throws Exception {
+        lancarCasoDoEnunciado();
+        criar(tokenAna, casa("Aluguel de fevereiro", 50000, "2026-02-05", 2, ana, true));
+        resumo("2026-03")
+                .andExpect(jsonPath("$.quantidade").value(3))
+                .andExpect(jsonPath("$.totalMesAnteriorCentavos").value(50000))
+                .andExpect(jsonPath("$.evolucao.length()").value(6))
+                .andExpect(jsonPath("$.evolucao[0].mes").value("2025-10"))
+                .andExpect(jsonPath("$.evolucao[4].casaCentavos").value(50000))
+                .andExpect(jsonPath("$.evolucao[5].casaCentavos").value(28000))
+                .andExpect(jsonPath("$.evolucao[5].pessoalCentavos").value(6000))
+                .andExpect(jsonPath("$.maiores[0].descricao").value("Supermercado"))
+                .andExpect(jsonPath("$.maiores.length()").value(3));
+    }
+
+    @Test
+    @DisplayName("Healthcheck responde sem login")
+    void saude() throws Exception {
+        mvc.perform(get("/api/saude")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ok"));
+    }
+
     // ---------- Apoio ----------
+
+    /** Envia o cadastro e devolve o resultado para conferir. */
+    Resposta cadastrar(String nome, String email, String senha, String nomeFamilia, String codigo) throws Exception {
+        Map<String, Object> m = new HashMap<>();
+        m.put("nome", nome);
+        m.put("email", email);
+        m.put("senha", senha);
+        m.put("nomeFamilia", nomeFamilia);
+        m.put("codigoConvite", codigo);
+        return new Resposta(mvc.perform(post("/api/auth/cadastro").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(m))));
+    }
+
+    /** ResultActions com um atalho para ler o corpo como JSON. */
+    class Resposta {
+        final ResultActions acoes;
+
+        Resposta(ResultActions acoes) {
+            this.acoes = acoes;
+        }
+
+        Resposta andExpect(org.springframework.test.web.servlet.ResultMatcher m) throws Exception {
+            acoes.andExpect(m);
+            return this;
+        }
+
+        JsonNode andReturnJson() throws Exception {
+            return json.readTree(acoes.andReturn().getResponse().getContentAsString());
+        }
+    }
+
 
     /** Devolve {id do supermercado, id da internet, id da compra pessoal}. */
     String[] lancarCasoDoEnunciado() throws Exception {

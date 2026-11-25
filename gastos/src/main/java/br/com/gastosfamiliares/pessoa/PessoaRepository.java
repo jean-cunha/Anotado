@@ -51,13 +51,6 @@ public class PessoaRepository {
         return porEmail(email).isPresent();
     }
 
-    public UUID criarFamilia(String nome) {
-        return jdbc.sql("INSERT INTO familia (nome) VALUES (:nome) RETURNING id")
-                .param("nome", nome)
-                .query(UUID.class)
-                .single();
-    }
-
     public void criarPessoa(UUID familiaId, String nome, String email, String senhaHash) {
         jdbc.sql("""
                         INSERT INTO pessoa (familia_id, nome, email, senha_hash)
