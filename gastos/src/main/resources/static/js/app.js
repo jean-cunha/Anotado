@@ -154,6 +154,13 @@ const nomeMes = (mes) => maiuscula(new Intl.DateTimeFormat('pt-BR', { month: 'lo
 const soMes = (mes) => new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(dataUTC(mes));
 const mesCurto = (mes) => new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' }).format(dataUTC(mes)).replace('.', '');
 
+/** Mais de 90 dias antes de hoje: a tela pede para conferir a data lida da nota. */
+function dataAntiga(data) {
+  if (!data) return false;
+  const dias = (dataUTC(hojeSP().slice(0, 7), Number(hojeSP().slice(8, 10))) - dataUTC(data.slice(0, 7), Number(data.slice(8, 10)))) / 86400000;
+  return dias > 90;
+}
+
 function diaPorExtenso(data) {
   return new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' })
     .format(dataUTC(data.slice(0, 7), Number(data.slice(8, 10))));
@@ -843,6 +850,8 @@ async function telaFormulario(v, id) {
         el('div', { class: 'comprovante-info' },
           situacao,
           l.dataCompra ? null : el('p', { class: 'sub', text: 'Data não encontrada na nota: confira a data da compra.' }),
+          dataAntiga(l.dataCompra) ? el('p', { class: 'sub alerta-texto', text:
+            `A nota é de ${diaPorExtenso(l.dataCompra)} de ${l.dataCompra.slice(0, 4)}: confira se a data está certa.` }) : null,
           el('div', { class: 'comprovante-acoes' },
             seletorArquivo('Trocar foto', 'link-botao'),
             el('button', { class: 'link-botao', type: 'button', onclick: removerComprovante }, 'Remover comprovante')))),

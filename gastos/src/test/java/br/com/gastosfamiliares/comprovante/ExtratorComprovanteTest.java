@@ -151,4 +151,47 @@ class ExtratorComprovanteTest {
         assertEquals("31260311222333000181650010000012341000123455", ExtratorComprovante.extrair(texto, HOJE).chaveNfce());
         assertEquals(null, ExtratorComprovante.extrair(texto.replace("3455", "3456"), HOJE).chaveNfce());
     }
+
+    @Test
+    @DisplayName("Pix de banco (fonte de terminal): OCR leu 'WBLOR: 24,00' e 'CMPJ 37.531,846' e mesmo assim acha valor, CNPJ e quem recebeu")
+    void pixDeBanco() {
+        Leitura l = ExtratorComprovante.extrair(ocr("pix_banco"), HOJE);
+        assertEquals(2400L, l.valorCentavos());
+        assertEquals(Confianca.ALTA, l.confianca());
+        assertEquals(java.util.List.of("único valor do comprovante"), l.conferencias());
+        assertEquals("37531846000168", l.cnpj());
+        assertEquals("NUTRI MAIS REFEICOES COLETIVAS", l.estabelecimento(), "o cabeçalho é o banco de quem pagou, não serve de nome");
+        assertEquals(LocalDate.of(2021, 6, 13), l.dataCompra(), "sem data recente, aceita até 10 anos (a tela avisa)");
+    }
+
+    @Test
+    @DisplayName("Pix de aplicativo: 'Valor' numa linha e 'R$ 400,00' na outra; data '06 set 2023'; nome mascarado não vira descrição")
+    void pixDeAplicativo() {
+        Leitura l = ExtratorComprovante.extrair(ocr("pix_app"), HOJE);
+        assertEquals(40000L, l.valorCentavos());
+        assertEquals(Confianca.ALTA, l.confianca());
+        assertEquals(LocalDate.of(2023, 9, 6), l.dataCompra());
+        assertEquals(null, l.estabelecimento());
+    }
+
+    @Test
+    @DisplayName("Rótulo VALOR é estrito: 'VALOR PAGO', 'VALOR TOTAL' e 'VALOR A PAGAR' continuam com o papel de antes")
+    void rotuloValorNaoConfundeCupom() {
+        assertEquals(ExtratorComprovante.Papel.VALOR, ExtratorComprovante.papel("VALOR: 24,00"));
+        assertEquals(ExtratorComprovante.Papel.VALOR, ExtratorComprovante.papel("WBLOR: 24,OO"));
+        assertEquals(ExtratorComprovante.Papel.VALOR, ExtratorComprovante.papel("VALOR DO PIX R$ 50,00"));
+        assertEquals(ExtratorComprovante.Papel.PAGAMENTO, ExtratorComprovante.papel("VALOR PAGO R$ 60,00"));
+        assertEquals(ExtratorComprovante.Papel.TOTAL, ExtratorComprovante.papel("VALOR TOTAL R$ 62,80"));
+        assertEquals(ExtratorComprovante.Papel.A_PAGAR, ExtratorComprovante.papel("VALOR A PAGAR R$ 60,00"));
+        assertEquals(java.util.List.of(2400L), ExtratorComprovante.valoresDaLinha(ExtratorComprovante.zerosLidosComoO("WBLOR: 24,OO")));
+    }
+
+    @Test
+    @DisplayName("Data por extenso e preferência pela data recente")
+    void datasPorExtenso() {
+        assertEquals(java.util.List.of(LocalDate.of(2023, 9, 6)), ExtratorComprovante.datasDaLinha("06 SET 2023 AS 11:33:40"));
+        assertEquals(java.util.List.of(LocalDate.of(2026, 3, 5)), ExtratorComprovante.datasDaLinha("5 DE MARCO DE 2026"));
+        Leitura l = ExtratorComprovante.extrair("FABRICACAO 01/02/2019\nTOTAL R$ 10,00\n20/11/2026", HOJE);
+        assertEquals(LocalDate.of(2026, 11, 20), l.dataCompra(), "a data antiga da nota perde para a recente");
+    }
 }

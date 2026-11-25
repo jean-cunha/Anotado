@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
  *   +3 rótulo "VALOR A PAGAR"   +2 rótulo "TOTAL"
  *   +2 se bater com SUBTOTAL - DESCONTO (+ ACRÉSCIMO)
  *   +2 se bater com RECEBIDO - TROCO    +1 se bater com o valor pago (sem troco)
- * Vence quem tiver mais pontos. Confiança ALTA = rótulo de total + pelo menos uma conta que fecha.
+ *   +2 rótulo "VALOR" sozinho (comprovante de Pix/transferência)
+ *   +1 se for o único valor em dinheiro de um comprovante de Pix/transferência
+ * Vence quem tiver mais pontos. Confiança ALTA = rótulo + pelo menos uma conferência independente.
  */
 public final class ExtratorComprovante {
 
@@ -33,7 +35,7 @@ public final class ExtratorComprovante {
                           String textoNormalizado) {
     }
 
-    enum Papel { IGNORAR, TROCO, PAGAMENTO, DESCONTO, ACRESCIMO, SUBTOTAL, A_PAGAR, TOTAL, NENHUM }
+    enum Papel { IGNORAR, TROCO, PAGAMENTO, DESCONTO, ACRESCIMO, SUBTOTAL, A_PAGAR, TOTAL, VALOR, NENHUM }
 
     private static final long VALOR_MAXIMO = 100_000_000L; // R$ 1.000.000,00
 
@@ -41,7 +43,20 @@ public final class ExtratorComprovante {
     private static final Pattern DINHEIRO_VIRGULA = Pattern.compile("(?<![\\d.,])(\\d{1,3}(?:\\.\\d{3})+|\\d+)\\s?,\\s?(\\d{2})(?!\\d)");
     private static final Pattern DINHEIRO_PONTO = Pattern.compile("(?<![\\d.,])(\\d+)\\.(\\d{2})(?![\\d.])");
     private static final Pattern DATA = Pattern.compile("(?<!\\d)(\\d{2})[/.-](\\d{2})[/.-](\\d{4}|\\d{2})(?!\\d)");
-    private static final Pattern CNPJ = Pattern.compile("(?<!\\d)(\\d{2})\\.?(\\d{3})\\.?(\\d{3})\\s?/?\\s?(\\d{4})\\s?-?\\s?(\\d{2})(?!\\d)");
+    // O OCR às vezes troca o ponto por vírgula ("37.531,846/0001-68"); o dígito verificador barra o que não for CNPJ
+    private static final Pattern CNPJ = Pattern.compile("(?<!\\d)(\\d{2})[.,]?(\\d{3})[.,]?(\\d{3})\\s?/?\\s?(\\d{4})\\s?-?\\s?(\\d{2})(?!\\d)");
+    // "06 set 2023", "6 de setembro de 2023", "06/SET/2023"
+    private static final Pattern DATA_POR_EXTENSO = Pattern.compile(
+            "(?<!\\d)(\\d{1,2})\\s*(?:DE\\s+|/)?(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)[A-Z]*\\.?\\s*(?:DE\\s+|/)?(\\d{4})(?!\\d)");
+    private static final List<String> MESES = List.of("JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ");
+    // Rótulo "VALOR" de comprovante de Pix, com as leituras tortas comuns do OCR ("WBLOR", "VAL0R")
+    private static final Pattern ROTULO_VALOR = Pattern.compile(
+            "^[VW][A4B]?L[O0]R(?:\\s+(?:DA TRANSFERENCIA|TRANSFERIDO|ENVIADO|DO PAGAMENTO|DA TRANSACAO|DO PIX))?\\s*[:.]?\\s*(?:R\\s?\\$|RS)?\\s*([\\dO][\\dO.,\\s]*)?$");
+    private static final Pattern DOCUMENTO_TRANSFERENCIA = Pattern.compile(
+            "COMPROVANTE.*\\b(PIX|TRANSFERENCIA|TED)\\b|\\bPIX (ENVIADO|REALIZADO|EFETUADO)\\b|TRANSFERENCIA (REALIZADA|ENVIADA|EFETUADA)");
+    private static final Pattern PAGO_PARA = Pattern.compile("^(?:\\S{1,6}\\s+)?PARA\\s*:\\s*(.+)$");
+    private static final Pattern ROTULO_FAVORECIDO = Pattern.compile("^(?:FAVORECIDO|RECEBEDOR|DESTINATARIO|BENEFICIARIO)\\b\\s*:?\\s*(.*)$");
+    private static final Pattern SECAO_FAVORECIDO = Pattern.compile("(DESTINATARIO|RECEBEDOR|FAVORECIDO|QUEM RECEBEU|BENEFICIARIO)");
     private static final Pattern PALAVRA_TOTAL = Pattern.compile("\\bTOTAL\\b");
     private static final Pattern PALAVRA_PIX = Pattern.compile("\\bPIX\\b");
     private static final Pattern PALAVRA_TROCO = Pattern.compile("\\bTROCO\\b");
@@ -54,9 +69,11 @@ public final class ExtratorComprovante {
 
     public static Leitura extrair(String textoOcr, LocalDate hoje) {
         List<String> linhas = normalizarLinhas(textoOcr == null ? "" : textoOcr);
-        Valor valor = acharValor(linhas);
+        boolean transferencia = linhas.stream().anyMatch(l -> DOCUMENTO_TRANSFERENCIA.matcher(l).find());
+        Valor valor = acharValor(linhas, transferencia);
+        String estabelecimento = transferencia ? acharFavorecido(linhas) : acharEstabelecimento(linhas);
         return new Leitura(valor.centavos, valor.confianca, valor.conferencias, acharData(linhas, hoje),
-                acharCnpj(linhas), acharChave(linhas), acharEstabelecimento(linhas), String.join("\n", linhas));
+                acharCnpj(linhas), acharChave(linhas), estabelecimento, String.join("\n", linhas));
     }
 
     // ---------- normalização ----------
@@ -115,6 +132,9 @@ public final class ExtratorComprovante {
         if (PALAVRA_TROCO.matcher(r).find()) {
             return Papel.TROCO;
         }
+        if (ROTULO_VALOR.matcher(r).matches()) {
+            return Papel.VALOR;
+        }
         if (r.contains("RECEBIDO") || r.contains("VALOR PAGO") || r.contains("DINHEIRO") || r.contains("CARTAO")
                 || r.contains("CREDITO") || r.contains("DEBITO") || PALAVRA_PIX.matcher(r).find()) {
             return Papel.PAGAMENTO;
@@ -146,16 +166,16 @@ public final class ExtratorComprovante {
         final List<String> conferencias = new ArrayList<>();
     }
 
-    private static Valor acharValor(List<String> linhas) {
+    private static Valor acharValor(List<String> linhas, boolean transferencia) {
         Map<Papel, List<Long>> porPapel = new LinkedHashMap<>();
         for (int i = 0; i < linhas.size(); i++) {
             Papel p = papel(linhas.get(i));
             if (p == Papel.NENHUM || p == Papel.IGNORAR) {
                 continue;
             }
-            List<Long> valores = valoresDaLinha(linhas.get(i));
+            List<Long> valores = p == Papel.VALOR ? valoresDaLinha(zerosLidosComoO(linhas.get(i))) : valoresDaLinha(linhas.get(i));
             // "VALOR A PAGAR R$" numa linha e "146,25" na de baixo
-            boolean rotuloDeTotal = p == Papel.A_PAGAR || p == Papel.TOTAL || p == Papel.SUBTOTAL;
+            boolean rotuloDeTotal = p == Papel.A_PAGAR || p == Papel.TOTAL || p == Papel.SUBTOTAL || p == Papel.VALOR;
             if (valores.isEmpty() && rotuloDeTotal && i + 1 < linhas.size() && papel(linhas.get(i + 1)) == Papel.NENHUM) {
                 valores = valoresDaLinha(linhas.get(i + 1));
             }
@@ -171,6 +191,11 @@ public final class ExtratorComprovante {
             c.temRotulo = true;
         }
         for (Long v : porPapel.getOrDefault(Papel.TOTAL, List.of())) {
+            Candidato c = candidatos.computeIfAbsent(v, k -> new Candidato());
+            c.pontos += 2;
+            c.temRotulo = true;
+        }
+        for (Long v : porPapel.getOrDefault(Papel.VALOR, List.of())) {
             Candidato c = candidatos.computeIfAbsent(v, k -> new Candidato());
             c.pontos += 2;
             c.temRotulo = true;
@@ -208,6 +233,19 @@ public final class ExtratorComprovante {
             }
         }
 
+        // Comprovante de Pix tem um valor só: se o candidato é o único valor em dinheiro do texto, isso conta.
+        // Num cupom fiscal não vale (foto cortada mostrando só o TOTAL continua confiança média).
+        List<Long> todos = new ArrayList<>();
+        for (String linha : linhas) {
+            if (papel(linha) != Papel.IGNORAR) {
+                todos.addAll(valoresDaLinha(papel(linha) == Papel.VALOR ? zerosLidosComoO(linha) : linha));
+            }
+        }
+        if (transferencia && todos.stream().distinct().count() == 1 && candidatos.containsKey(todos.get(0))
+                && candidatos.get(todos.get(0)).temRotulo) {
+            pontuar(candidatos, todos.get(0), 1, "único valor do comprovante");
+        }
+
         // Escolha: mais pontos; empate fica com quem tem rótulo de total; depois o que apareceu primeiro
         Long melhor = null;
         Candidato vencedor = null;
@@ -227,6 +265,11 @@ public final class ExtratorComprovante {
         return new Valor(melhor, conf, List.copyOf(vencedor.conferencias));
     }
 
+    /** Na linha do rótulo VALOR, "24,OO" é "24,00": O entre dígitos ou depois da vírgula vira zero. */
+    static String zerosLidosComoO(String linha) {
+        return linha.replaceAll("(?<=[\\d,])O", "0").replaceAll("(?<=[\\d,]0)O", "0");
+    }
+
     private static void pontuar(Map<Long, Candidato> candidatos, long valor, int pontos, String conferencia) {
         Candidato c = candidatos.computeIfAbsent(valor, k -> new Candidato());
         c.pontos += pontos;
@@ -239,26 +282,52 @@ public final class ExtratorComprovante {
 
     // ---------- data ----------
 
-    /** Primeira data válida dos últimos 3 anos que não esteja no futuro. */
+    /**
+     * Primeira data que não esteja no futuro, preferindo os últimos 3 anos (data de fabricação, validade
+     * e outras datas antigas da nota ficam para trás). Sem nenhuma recente, aceita até 10 anos: a tela
+     * avisa quando a data é antiga.
+     */
     private static LocalDate acharData(List<String> linhas, LocalDate hoje) {
+        LocalDate antiga = null;
         for (String linha : linhas) {
-            Matcher m = DATA.matcher(linha);
-            while (m.find()) {
-                int ano = Integer.parseInt(m.group(3));
-                if (ano < 100) {
-                    ano += 2000;
+            for (LocalDate d : datasDaLinha(linha)) {
+                if (d.isAfter(hoje)) {
+                    continue;
                 }
-                try {
-                    LocalDate d = LocalDate.of(ano, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
-                    if (!d.isAfter(hoje) && d.isAfter(hoje.minusYears(3))) {
-                        return d;
-                    }
-                } catch (DateTimeException e) {
-                    // 31/02, 45/13... lixo do OCR: segue procurando
+                if (d.isAfter(hoje.minusYears(3))) {
+                    return d;
+                }
+                if (antiga == null && d.isAfter(hoje.minusYears(10))) {
+                    antiga = d;
                 }
             }
         }
-        return null;
+        return antiga;
+    }
+
+    static List<LocalDate> datasDaLinha(String linha) {
+        List<LocalDate> datas = new ArrayList<>();
+        Matcher m = DATA.matcher(linha);
+        while (m.find()) {
+            adicionarData(datas, m.group(3), Integer.parseInt(m.group(2)), m.group(1));
+        }
+        Matcher e = DATA_POR_EXTENSO.matcher(linha);
+        while (e.find()) {
+            adicionarData(datas, e.group(3), MESES.indexOf(e.group(2)) + 1, e.group(1));
+        }
+        return datas;
+    }
+
+    private static void adicionarData(List<LocalDate> datas, String anoTexto, int mes, String dia) {
+        int ano = Integer.parseInt(anoTexto);
+        if (ano < 100) {
+            ano += 2000;
+        }
+        try {
+            datas.add(LocalDate.of(ano, mes, Integer.parseInt(dia)));
+        } catch (DateTimeException e) {
+            // 31/02, 45/13... lixo do OCR: segue procurando
+        }
     }
 
     // ---------- CNPJ e chave de acesso ----------
@@ -348,6 +417,46 @@ public final class ExtratorComprovante {
             String nome = limparNome(linhas.get(i));
             if (nome != null) {
                 return nome;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Comprovante de Pix/transferência: quem recebeu ("PAGO PARA: ...", "FAVORECIDO: ...", ou o "Nome"
+     * da seção do destinatário). O cabeçalho é o banco de quem pagou, então nunca serve de nome aqui.
+     * Nome mascarado ("**** *****") não passa no filtro e a descrição fica para a pessoa.
+     */
+    private static String acharFavorecido(List<String> linhas) {
+        for (int i = 0; i < linhas.size(); i++) {
+            String linha = linhas.get(i);
+            Matcher para = PAGO_PARA.matcher(linha);
+            if (para.matches()) {
+                String nome = limparNome(para.group(1));
+                if (nome != null) {
+                    return nome;
+                }
+            }
+            Matcher fav = ROTULO_FAVORECIDO.matcher(linha);
+            if (fav.matches() || SECAO_FAVORECIDO.matcher(linha).find()) {
+                String resto = fav.matches() ? fav.group(1) : "";
+                if (!resto.isBlank() && !resto.startsWith("NOME")) {
+                    String nome = limparNome(resto);
+                    if (nome != null) {
+                        return nome;
+                    }
+                }
+                // "Nome" logo abaixo, com o valor na mesma linha ou na seguinte
+                for (int j = i + 1; j < Math.min(i + 4, linhas.size()); j++) {
+                    if (linhas.get(j).startsWith("NOME")) {
+                        String depois = linhas.get(j).replaceFirst("^NOME\\s*:?\\s*", "");
+                        String nome = limparNome(depois.isBlank() && j + 1 < linhas.size() ? linhas.get(j + 1) : depois);
+                        if (nome != null) {
+                            return nome;
+                        }
+                        break;
+                    }
+                }
             }
         }
         return null;

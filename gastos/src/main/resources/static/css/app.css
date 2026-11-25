@@ -252,6 +252,7 @@ legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 6px; }
 .lida span { font-size: 13px; }
 .lida.boa { background: var(--caneta-clara); color: var(--caneta-escura); }
 .lida.media { background: #FFF6D6; color: #6B4E00; }
+.alerta-texto { color: var(--alerta); font-weight: 600; }
 .lida.ruim { background: var(--alerta-clara); color: var(--alerta); }
 .aviso-duplicidade { background: #FFF6D6; color: #5C4300; border-radius: var(--raio); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .duplicidades { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }

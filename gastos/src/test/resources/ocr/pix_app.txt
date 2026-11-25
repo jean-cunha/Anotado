@@ -1,0 +1,25 @@
+10:02 =
+€ Comprovante SS
+Comprovante de transação PIX
+06 set 2023 á5 11:33:40
+Valor
+R$ 400,00
+Informações do destinatário
+Nome
+RE RR kk
+CPF
+*** 0956.468-**
+
+Instituição
+RECARGAPAY IP LTDA
+Informações do pagador
+Nome
+ER e A
+CPF
+*** 456.324-**
+Instituição
+RECARGAPAY IP LTDA
+Tipo de transferência
+Pix com chave
+
+A
